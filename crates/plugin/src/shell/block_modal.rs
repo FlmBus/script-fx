@@ -77,7 +77,13 @@ pub fn view<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, drag
 
     let mut header = Row::new()
         .push(self::title(patch, values, block, if title { 1.0 } else { 0.0 }))
-        .push(text(chain_view::type_name(&block.kind)).size(12).color(theme::c().frame_muted))
+        .push(text(chain_view::type_name(&block.kind)).size(12).color(theme::c().frame_muted));
+    // A detector chain: what the detector hears through.
+    if let Some(c) = block.kind.detector_chain().filter(|c| !c.0.is_empty()) {
+        let ids = c.0.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(" · ");
+        header = header.push(text(format!("detector ← {ids}")).size(11).color(theme::c().frame_subtle));
+    }
+    let mut header = header
         .push(space::horizontal().width(Fill))
         .spacing(10)
         .align_y(Center)

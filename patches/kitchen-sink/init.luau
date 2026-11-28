@@ -34,7 +34,9 @@ local smash = Blocks.Parallel.new("smash", {
   mix = 0,
 })
 local dynamics: { Block } = {
-  Blocks.Compressor.new("glue", { threshold = -20, ratio = 2, knee = 6, lookahead = 2, link = 100, auto_makeup = true }),
+  -- the detector hears the bus high-passed: the kick doesn't pump the glue
+  Blocks.Compressor.new("glue", { threshold = -20, ratio = 2, knee = 6, lookahead = 2, link = 100, auto_makeup = true,
+    detector_chain = Chain.new { Blocks.HighPass.new("glue_sc", { freq = 90, slope = 12 }) } }),
   smash,
   Blocks.OptoCompressor.new("level", { threshold = -26, ratio = 2 }),
   Blocks.Transient.new("punch", { attack = 2, sustain = 0, lookahead = 2 }),

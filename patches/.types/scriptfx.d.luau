@@ -248,6 +248,7 @@ export type CompOptions = {
   link: Setting?,                                                               -- % stereo link (default 100)
   saturation: Setting?,                                                         -- % gain-stage colour (even harmonics)
   lookahead: number?,                                                           -- ms 0..20, fixed (adds latency)
+  detector_chain: Chain?,                                                       -- what the detector hears: the input through this chain
   oversampling: number?,
 }
 
@@ -266,6 +267,12 @@ declare Chain: {
 -- (Search by category, e.g. "Routing ·".) Percent settings are 0..100 unless noted.
 -- `sync` (LFO and time blocks): a note length at the host tempo ("1/4", "1/8." dotted,
 -- "1/16t" triplet, "2/1" two bars); overrides `rate` / `time` / `length`.
+--
+-- `detector_chain` (compressors, Transient, Gate, DeEsser, DynamicEq): an internal sidechain. The
+-- detector hears the input through this Chain instead of the input itself (a HighPass so the bass
+-- doesn't pump a bus compressor, a PeakEq to key a de-esser on one band, a Gain to make a gate
+-- more sensitive). Only what the detector hears changes, never the audio; the chain's latency is
+-- compensated. Meters in it measure the key.
 --
 -- Every block also takes `oversampling` (1, 2, 4 or 8): the block, and everything inside
 -- it, runs at that multiple of the rate. Default: Distortion blocks automatically get
@@ -345,7 +352,7 @@ declare Blocks: {
   --- Filter · dynamic EQ band: a peak at freq (q default 1) cut (mode "cut", default) or boosted ("boost")
   --- by the band's level above threshold dB (ratio default 3, at most range dB, default 12; attack/release
   --- ms 5/100). Meter: gain change
-  DynamicEq: { new: (id: string, o: { freq: Setting?, q: Setting?, threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, release: Setting?, mode: ("cut" | "boost")?, oversampling: number? }) -> DynamicEqBlock },
+  DynamicEq: { new: (id: string, o: { freq: Setting?, q: Setting?, threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, release: Setting?, mode: ("cut" | "boost")?, detector_chain: Chain?, oversampling: number? }) -> DynamicEqBlock },
 
   --- Modulation · chorus: rate Hz (default 0.8) or sync, depth % (default 50), mix % (default 50)
   Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
@@ -402,17 +409,17 @@ declare Blocks: {
   --- Dynamics · slow leveler towards target dBFS within ±range dB (speed ms, default 300). Meter: gain
   Rider: { new: (id: string, o: { target: Setting?, range: Setting?, speed: Setting?, oversampling: number? }) -> RiderBlock },
   --- Dynamics · transient shaper, dB boost/cut of attacks / sustain; lookahead ms (0..20, fixed). Meter: gain
-  Transient: { new: (id: string, o: { attack: Setting?, sustain: Setting?, lookahead: number?, oversampling: number? }) -> TransientBlock },
+  Transient: { new: (id: string, o: { attack: Setting?, sustain: Setting?, lookahead: number?, detector_chain: Chain?, oversampling: number? }) -> TransientBlock },
   --- Dynamics · lookahead peak limiter: ceiling dB (default -0.3), release ms (default 80), lookahead ms
   --- (fixed number 0..20, default 1.5; adds that much latency). Meter: gain reduction
   Limiter: { new: (id: string, o: { ceiling: Setting?, release: Setting?, lookahead: number?, oversampling: number? }?) -> LimiterBlock },
   --- Dynamics · gate / downward expander below threshold dB: ratio (default 20 ≈ gate, 2 = gentle
   --- expander), range = max attenuation dB (default 60), attack/hold/release ms (1/20/150), lookahead ms
   --- (0..20, fixed: opens before the hit). Meter: attenuation
-  Gate: { new: (id: string, o: { threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, hold: Setting?, release: Setting?, lookahead: number?, oversampling: number? }) -> GateBlock },
+  Gate: { new: (id: string, o: { threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, hold: Setting?, release: Setting?, lookahead: number?, detector_chain: Chain?, oversampling: number? }) -> GateBlock },
   --- Dynamics · de-esser: reduces the band above freq Hz (default 6000) when it exceeds threshold dB, by
   --- at most range dB (default 12); lookahead ms (0..20, fixed). Meter: gain reduction
-  DeEsser: { new: (id: string, o: { freq: Setting?, threshold: Setting?, range: Setting?, lookahead: number?, oversampling: number? }) -> DeEsserBlock },
+  DeEsser: { new: (id: string, o: { freq: Setting?, threshold: Setting?, range: Setting?, lookahead: number?, detector_chain: Chain?, oversampling: number? }) -> DeEsserBlock },
 
   --- Routing · mid/side: runs `mid` and `side` (each as mono), then decodes back to L/R
   MidSide: { new: (id: string, o: { mid: Chain?, side: Chain?, oversampling: number? }) -> MidSideBlock },

@@ -697,3 +697,75 @@ fn feedback_stays_bounded_with_gain_in_the_loop() {
     assert!(all_finite(&y));
     assert!(peak(&y, 0) < 4.0 * 2.5, "{}", peak(&y, 0));
 }
+
+// ---- detector chains (internal sidechain) -----------------------------------------------------
+
+#[test]
+fn a_detector_chain_decides_what_the_compressor_hears() {
+    // A loud 80 Hz sine: compressed as is, left alone when the detector hears it high-passed.
+    let x = sine(80.0, -6.0, 1.0);
+    let plain = through("Blocks.Compressor.new('c', { threshold = -30, ratio = 8 })", x.clone());
+    let keyed = through(
+        "Blocks.Compressor.new('c', { threshold = -30, ratio = 8, detector_chain = Chain.new { Blocks.HighPass.new('sc', { freq = 1000, slope = 48 }) } })",
+        x.clone(),
+    );
+    let gr = |y: &[Frame]| rms_db(&x[36_000..], 0) - rms_db(&y[36_000..], 0);
+    assert!(gr(&plain) > 15.0, "{}", gr(&plain));
+    assert!(gr(&keyed) < 1.0, "{}", gr(&keyed));
+}
+
+#[test]
+fn every_dynamics_block_with_a_silent_key_leaves_the_audio_alone() {
+    let x = sine(3000.0, -3.0, 0.5);
+    // (A low-pass far below the sine: a Gain block would start at unity for its first sub-block.)
+    let silent = "detector_chain = Chain.new { Blocks.LowPass.new('mute', { freq = 20, slope = 48 }) }";
+    let boost = "detector_chain = Chain.new { Blocks.Gain.new('loud', { db = 24 }) }";
+    for (block, opts) in [
+        ("FETCompressor", "threshold = -40, ratio = 10, saturation = 0"),
+        ("DeEsser", "freq = 2000, threshold = -40, range = 24"),
+        ("DynamicEq", "freq = 3000, threshold = -40, range = 24"),
+    ] {
+        let y = through(&format!("Blocks.{block}.new('b', {{ {opts}, {silent} }})"), x.clone());
+        let change = rms_db(&y[12_000..], 0) - rms_db(&x[12_000..], 0);
+        assert!(change.abs() < 0.1, "{block}: {change} dB with a silent key");
+        let y = through(&format!("Blocks.{block}.new('b', {{ {opts} }})"), x.clone());
+        let change = rms_db(&y[12_000..], 0) - rms_db(&x[12_000..], 0);
+        assert!(change < -3.0, "{block}: {change} dB unkeyed");
+    }
+    // The transient shaper lifts hits it hears; with a key without hits, it lifts none.
+    let h = hits(0.6);
+    let lifted = through("Blocks.Transient.new('t', { attack = 12 })", h.clone());
+    let unheard = through(&format!("Blocks.Transient.new('t', {{ attack = 12, {silent} }})"), h.clone());
+    let start = |y: &[Frame]| peak(&y[12_000..12_480], 0);
+    assert!(start(&lifted) > 1.5 * start(&h), "{} vs {}", start(&lifted), start(&h));
+    assert!(start(&unheard) <= start(&h) * 1.01, "{} vs {}", start(&unheard), start(&h));
+    // A gate opens on a quiet signal when its key is loud.
+    let quiet = sine(1000.0, -50.0, 0.5);
+    let shut = through("Blocks.Gate.new('g', { threshold = -30 })", quiet.clone());
+    let open = through(&format!("Blocks.Gate.new('g', {{ threshold = -30, {boost} }})"), quiet.clone());
+    assert!(rms_db(&shut[12_000..], 0) < -90.0);
+    assert!((rms_db(&open[12_000..], 0) - rms_db(&quiet[12_000..], 0)).abs() < 0.1);
+}
+
+#[test]
+fn a_latent_detector_chain_delays_the_audio_to_match() {
+    // An oversampled block in the key: the block reports its latency and the audio comes out
+    // that much later, unchanged (nothing to compress).
+    let chain = "Blocks.Compressor.new('c', { threshold = 0, lookahead = 1, detector_chain = Chain.new { Blocks.Gain.new('sc', { oversampling = 2 }) } })";
+    let lat = graph(chain).latency();
+    assert!(lat > 48, "{lat}");
+    let x = sine(500.0, -20.0, 0.2);
+    let y = through(chain, x.clone());
+    assert!(y[lat..].iter().zip(&x).all(|(a, b)| (a[0] - b[0]).abs() < 1e-4));
+}
+
+#[test]
+fn meters_in_a_detector_chain_come_after_the_block() {
+    let p = load("Blocks.Compressor.new('c', { detector_chain = Chain.new { Blocks.Gain.new('sc', { db = -12 }), Blocks.Meter.new('key') } }), Blocks.Meter.new('out_m')", "");
+    assert_eq!(p.meters, ["c", "key", "out_m"]);
+    let mut g = Graph::build(&p, SR, &p.default_param_values());
+    g.process_all(&[0.0; MACRO_SLOTS], &mut sine(1000.0, -6.0, 0.3));
+    let key = g.meters()[1].load(Ordering::Relaxed);
+    assert!((key - (-18.0 + 60.0) / 60.0).abs() < 0.02, "the key's meter hears the key: {key}");
+}
+

@@ -45,7 +45,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx
             mix: a.p(mix),
             last: f32::NAN,
         }),
-        BlockKind::DynamicEq { freq, q, threshold, ratio, range, attack, release, mode } => Box::new(DynamicEq {
+        BlockKind::DynamicEq { freq, q, threshold, ratio, range, attack, release, mode, .. } => Box::new(DynamicEq {
             freq: a.p(freq),
             q: a.p(q),
             threshold: a.p(threshold),
@@ -283,6 +283,17 @@ struct DynamicEq {
 
 impl Fx for DynamicEq {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        self.run(frames, None, ctx);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [Frame], key: &[Frame], ctx: &Ctx) {
+        self.run(frames, Some(key), ctx);
+    }
+}
+
+impl DynamicEq {
+    /// `key`: what the band detector hears instead of the input.
+    fn run(&mut self, frames: &mut [Frame], key: Option<&[Frame]>, ctx: &Ctx) {
         let freq = self.freq.update(ctx);
         let q = self.q.update(ctx).max(0.1);
         let thr = self.threshold.update(ctx);
@@ -291,7 +302,7 @@ impl Fx for DynamicEq {
         let att = coef(self.attack.update(ctx), ctx.sr);
         let rel = coef(self.release.update(ctx), ctx.sr);
         self.detector.set(EqShape::BandPass, freq, q, 0.0, ctx.sr);
-        for f in frames.iter() {
+        for f in key.unwrap_or(frames) {
             let b = self.detector.tick(0.5 * (f[0] + f[1]), 0).abs();
             let c = if b > self.env { att } else { rel };
             self.env = c * self.env + (1.0 - c) * b;

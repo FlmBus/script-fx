@@ -37,8 +37,9 @@ local chain = Chain.new({
   Blocks.PitchShift.new("pitch", { semitones = -5, mix = 20 }),
   Blocks.Granular.new("grains", { density = 30, pitch = 12, jitter = 20, reverse = 30, mix = 20 }),
   stutter,
-  Blocks.Gate.new("gate", { threshold = -70, ratio = 3 }),
-  Blocks.DeEsser.new("deess", { threshold = -30 }),
+  Blocks.Gate.new("gate", { threshold = -70, ratio = 3, detector_chain = Chain.new({ Blocks.Gain.new("gate_sens", { db = 6 }) }) }),
+  Blocks.DeEsser.new("deess", { threshold = -30, lookahead = 1,
+    detector_chain = Chain.new({ Blocks.PeakEq.new("deess_band", { freq = 7000, gain = 6, phase = "linear" }) }) }),
   Blocks.Limiter.new("limit", { ceiling = -0.5, lookahead = 1.5 }),
 })
 

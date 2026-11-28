@@ -441,7 +441,7 @@ local function comp(d)
            dB("makeup", 0, 24, 0), "auto_makeup:boolean", pct("mix", 0, 100, 100),
            pct("detector", 0, 100, d.detector), ms("window", 1, 300, d.window or 10), pct("feedback", 0, 100, d.feedback),
            pct("ratio_curve", 0, 100, d.curve or 0), pct("program", 0, 100, d.program or 0), pct("link", 0, 100, 100),
-           pct("saturation", 0, 100, d.saturation or 0), "lookahead:number" }
+           pct("saturation", 0, 100, d.saturation or 0), "lookahead:number", "detector_chain:chain" }
 end
 -- Lookahead (ms) is latency: a fixed number, not a knob.
 local function check_lookahead(o)
@@ -472,7 +472,8 @@ define("VariMuCompressor", "vari_mu_compressor",
        comp { ratio = 6, attack = 25, release = 400, knee = 12, detector = 60, window = 20, feedback = 100, curve = 100,
               program = 60, saturation = 30 }, check_lookahead, true)
 define("Rider", "rider", { dB("target", -48, 0, -18), dB("range", 0, 24, 6), ms("speed", 10, 5000, 300) }, nil, true)
-define("Transient", "transient", { dB("attack", -24, 24, 0), dB("sustain", -24, 24, 0), "lookahead:number" }, check_lookahead, true)
+define("Transient", "transient", { dB("attack", -24, 24, 0), dB("sustain", -24, 24, 0), "lookahead:number", "detector_chain:chain" },
+       check_lookahead, true)
 define("Pan", "pan", { num("")("pan", -100, 100, 0, { decimals = 0 }) })
 define("Width", "width", { pct("width", 0, 200, 100) })
 define("MonoBass", "mono_bass", { hz("freq", 20, 500, 120), num("dB/oct")("slope", 24, 48, 24, { step = 24, decimals = 0 }) })
@@ -505,7 +506,7 @@ define("Resonator", "resonator", { "notes:notes!", ms("decay", 10, 5000, 500), p
 end)
 define("DynamicEq", "dynamic_eq", { hz("freq", 20, 20000, 1000), num("")("q", 0.1, 10, 1), dB("threshold", -60, 0, -24),
                                     ratio("ratio", 1, 20, 3), dB("range", 0, 24, 12), ms("attack", 0.1, 200, 5),
-                                    ms("release", 5, 2000, 100), "mode:cut|boost" }, nil, true)
+                                    ms("release", 5, 2000, 100), "mode:cut|boost", "detector_chain:chain" }, nil, true)
 
 -- Modulation (sync overrides rate: the LFO cycle is that note length at the host tempo)
 define("Chorus", "chorus", { hz("rate", 0.01, 20, 0.8), "sync:sync", pct("depth", 0, 100, 50), pct("mix", 0, 100, 50) })
@@ -540,12 +541,15 @@ define("Granular", "granular", { ms("grain", 5, 500, 80), num("/s", true)("densi
 define("Stutter", "stutter", { num("")("active", 0, 1, 0, { decimals = 0 }), ms("length", 10, 2000, 125), "sync:sync",
                                pct("mix", 0, 100, 100) })
 
--- Dynamics
+-- Dynamics (`detector_chain` on the compressors, Transient, Gate, DeEsser, DynamicEq: the detector
+-- hears the input through that chain, e.g. a high-pass so the bass doesn't pump the compressor)
 define("Limiter", "limiter", { dB("ceiling", -24, 0, -0.3), ms("release", 1, 1000, 80), "lookahead:number" }, check_lookahead, true)
 define("Gate", "gate", { dB("threshold", -80, 0, -40), ratio("ratio", 1, 100, 20), dB("range", 0, 90, 60),
-                         ms("attack", 0.1, 100, 1), ms("hold", 0, 500, 20), ms("release", 5, 2000, 150), "lookahead:number" },
+                         ms("attack", 0.1, 100, 1), ms("hold", 0, 500, 20), ms("release", 5, 2000, 150), "lookahead:number",
+                         "detector_chain:chain" },
        check_lookahead, true)
-define("DeEsser", "de_esser", { hz("freq", 2000, 16000, 6000), dB("threshold", -60, 0, -20), dB("range", 0, 24, 12), "lookahead:number" },
+define("DeEsser", "de_esser", { hz("freq", 2000, 16000, 6000), dB("threshold", -60, 0, -20), dB("range", 0, 24, 12), "lookahead:number",
+                                "detector_chain:chain" },
        check_lookahead, true)
 
 -- Routing

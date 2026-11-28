@@ -23,6 +23,12 @@ use crate::{Ctx, Frame, P};
 /// A block that processes stereo frames in place.
 pub(crate) trait Fx: Send {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx);
+    /// [`Fx::process`] with the detector listening to `key` (as many frames, aligned) instead of
+    /// the input: the dynamics blocks' `detector_chain`. Blocks without a detector ignore it.
+    fn process_keyed(&mut self, frames: &mut [Frame], key: &[Frame], ctx: &Ctx) {
+        let _ = key;
+        self.process(frames, ctx);
+    }
     /// Latency in samples at the rate the block runs at (reported to the host).
     fn latency(&self) -> usize {
         0

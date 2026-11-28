@@ -84,6 +84,9 @@ pub struct CompSpec {
     pub saturation: ParamRef,
     /// Lookahead, ms (0..20, fixed: it is latency).
     pub lookahead: Option<f32>,
+    /// What the detector hears: the input through this chain (a sidechain high-pass, a band).
+    #[serde(default)]
+    pub detector_chain: Chain,
 }
 
 /// Which channel a one-sided block acts on.
@@ -222,6 +225,8 @@ pub enum BlockKind {
         attack: ParamRef,
         sustain: ParamRef,
         lookahead: Option<f32>,
+        #[serde(default)]
+        detector_chain: Chain,
     },
     /// Linkwitz-Riley split into `crossovers.len() + 1` bands (`slope` 24 = LR4 or 48 = LR8
     /// dB/oct; phase-aligned, sums flat); each band is processed, then all are summed.
@@ -374,6 +379,8 @@ pub enum BlockKind {
         release: ParamRef,
         #[serde(default)]
         mode: DynamicMode,
+        #[serde(default)]
+        detector_chain: Chain,
     },
     // ---------------------------------------------------------------- modulation
     /// `sync` (all LFO/time blocks) = a note length in beats, overrides `rate`/`time`.
@@ -473,6 +480,8 @@ pub enum BlockKind {
         hold: ParamRef,
         release: ParamRef,
         lookahead: Option<f32>,
+        #[serde(default)]
+        detector_chain: Chain,
     },
     /// Reduces the band above `freq` when it exceeds `threshold`.
     DeEsser {
@@ -480,6 +489,8 @@ pub enum BlockKind {
         threshold: ParamRef,
         range: ParamRef,
         lookahead: Option<f32>,
+        #[serde(default)]
+        detector_chain: Chain,
     },
     /// Splits into a transient and a sustain part by a fast and a slow envelope (where the fast one
     /// is above the slow one, the signal is transient), runs each through its chain and sums them:
@@ -551,8 +562,26 @@ impl BlockKind {
         )
     }
 
-    /// Sub-chains in processing order (bands / branches / mid, side / left, right).
+    /// The chain a dynamics block's detector listens through (`detector_chain`; empty = the
+    /// input itself). `None` for blocks without a detector.
+    pub fn detector_chain(&self) -> Option<&Chain> {
+        match self {
+            BlockKind::Compressor(c) | BlockKind::FetCompressor(c) | BlockKind::OptoCompressor(c) | BlockKind::VariMuCompressor(c) => {
+                Some(&c.detector_chain)
+            }
+            BlockKind::Transient { detector_chain, .. }
+            | BlockKind::Gate { detector_chain, .. }
+            | BlockKind::DeEsser { detector_chain, .. }
+            | BlockKind::DynamicEq { detector_chain, .. } => Some(detector_chain),
+            _ => None,
+        }
+    }
+
+    /// Sub-chains in processing order (bands / branches / mid, side / left, right / a detector).
     pub fn sub_chains(&self) -> Vec<&Chain> {
+        if let Some(c) = self.detector_chain() {
+            return vec![c];
+        }
         match self {
             BlockKind::BandSplit { bands, .. } => bands.iter().collect(),
             BlockKind::Parallel { branches, .. } => branches.iter().collect(),

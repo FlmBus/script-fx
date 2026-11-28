@@ -492,7 +492,10 @@ fn slots(kind: &BlockKind) -> Option<Vec<(String, &[BlockSpec])>> {
         BlockKind::Feedback { chain, .. } => vec![("loop".into(), s(chain))],
         BlockKind::LeftRight { left, right } => vec![("left".into(), s(left)), ("right".into(), s(right))],
         BlockKind::Delay { feedback_chain, .. } if !feedback_chain.0.is_empty() => vec![("fb".into(), s(feedback_chain))],
-        _ => return None,
+        k => match k.detector_chain() {
+            Some(c) if !c.0.is_empty() => vec![("detector".into(), s(c))],
+            _ => return None,
+        },
     })
 }
 

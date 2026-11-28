@@ -152,9 +152,10 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    (same doc, §3). Walking the chain takes rapid clicks on ‹ › and repeated ← → (2026-11-28): a
    step during a pan retargets it from where the camera and the sliding content are. Not yet checked:
    light mode, UI scale ≠ 100 %, a scrolled chain.
-4. **Blocks for professional chains** ([`research/blocks.md`](research/blocks.md) §4): next the
-   sidechain (an internal detector chain on dynamics blocks, then an external key input), the
-   elementary layer (§5: DelayLine, TransientSplit, Feedback first), then the P2 list. The big
+4. **Blocks for professional chains** ([`research/blocks.md`](research/blocks.md) §4). Built
+   2026-11-28: `detector_chain` (the internal sidechain) on the dynamics blocks, and the elementary
+   layer's first three (§5: `DelayLine`, `TransientSplit`, `Feedback`). Next: the external key input,
+   then AllPass, Noise, Slew, then the P2 list. The big
    blocks outgrow their modal: the compressor has 14 knobs, and `phase` and `lookahead` aren't
    shown at all — they need the knob groups and choices from step 3.
 5. **Hands-on check in Reaper and Carla**: everything above plus knob drag/double-click on all

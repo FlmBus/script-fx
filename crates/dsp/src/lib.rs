@@ -421,6 +421,28 @@ fn soft_limit(x: f32) -> f32 {
     if a <= 1.0 { x } else { x.signum() * (2.0 - 1.0 / a) }
 }
 
+/// A dynamics block whose detector listens through a chain (`detector_chain`): the chain runs on
+/// a copy of the input, and the audio waits for it (the chain's latency), so the key and the
+/// audio stay aligned.
+struct Keyed {
+    fx: Box<dyn fx::Fx>,
+    key: Vec<Node>,
+    buf: Vec<Frame>,
+    /// The audio, delayed by the key chain's latency.
+    align: Delay,
+    key_latency: usize,
+}
+
+impl Keyed {
+    fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        let n = frames.len();
+        self.buf[..n].copy_from_slice(frames);
+        process_nodes(&mut self.key, &mut self.buf[..n], ctx);
+        self.align.process(frames);
+        self.fx.process_keyed(frames, &self.buf[..n], ctx);
+    }
+}
+
 /// Longest lookahead of a split, ms (as on the dynamics blocks).
 const SPLIT_LOOKAHEAD_MS: f32 = 20.0;
 
@@ -488,6 +510,7 @@ pub(crate) enum Node {
     Split2(Box<Split2>),
     TransientSplit(Box<TransientSplit>),
     Feedback(Box<Feedback>),
+    Keyed(Box<Keyed>),
     Oversampled(Box<Oversampled>),
     /// Blocks from `fx` (distortion, filters, modulation, space, pitch, rhythm, dynamics).
     Fx(Box<dyn fx::Fx>),
@@ -595,7 +618,15 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
         cs.iter().map(|c| build_nodes(&c.0, params, sr, max_frames, meter)).collect()
     };
     if let Some(f) = fx::build(kind, &fx::Args { params, sr, max_frames }, meter) {
-        return Node::Fx(f);
+        // After the block's own meter: its detector chain comes next in `walk` order.
+        return match kind.detector_chain().filter(|c| !c.0.is_empty()) {
+            Some(c) => {
+                let key = build_nodes(&c.0, params, sr, max_frames, meter);
+                let key_latency = chain_latency(&key);
+                Node::Keyed(Box::new(Keyed { fx: f, key, buf: frame_buf(max_frames), align: Delay::new(key_latency), key_latency }))
+            }
+            None => Node::Fx(f),
+        };
     }
     match kind {
         BlockKind::Gain { db } => Node::Gain { db: p(db), gain: 1.0 },
@@ -747,6 +778,7 @@ impl Node {
             Node::Split2(s) => s.latency,
             Node::TransientSplit(s) => s.latency,
             Node::Feedback(f) => f.chain_latency,
+            Node::Keyed(k) => k.key_latency + k.fx.latency(),
             Node::Fx(f) => f.latency(),
             _ => 0,
         }
@@ -829,6 +861,7 @@ impl Node {
             Node::Split2(s) => s.process(frames, ctx),
             Node::TransientSplit(s) => s.process(frames, ctx),
             Node::Feedback(f) => f.process(frames, ctx),
+            Node::Keyed(k) => k.process(frames, ctx),
             Node::Fx(f) => f.process(frames, ctx),
             Node::Oversampled(o) => {
                 let inner = Ctx { sr: sr * o.os.factor() as f32, ..*ctx };

@@ -29,7 +29,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx
                 meter: next_meter(meter),
             })
         }
-        BlockKind::Gate { threshold, ratio, range, attack, hold, release, lookahead } => Box::new(Gate {
+        BlockKind::Gate { threshold, ratio, range, attack, hold, release, lookahead, .. } => Box::new(Gate {
             threshold: a.p(threshold),
             ratio: a.p(ratio),
             range: a.p(range),
@@ -42,7 +42,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx
             held: 0,
             meter: next_meter(meter),
         }),
-        BlockKind::DeEsser { freq, threshold, range, lookahead } => Box::new(DeEsser {
+        BlockKind::DeEsser { freq, threshold, range, lookahead, .. } => Box::new(DeEsser {
             freq: a.p(freq),
             threshold: a.p(threshold),
             range: a.p(range),
@@ -73,12 +73,13 @@ pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx
                 env: [0.0; 2],
                 rms: [0.0; 2],
                 last_out: [0.0; 2],
+                last_gain: [1.0; 2],
                 sustain: 0.0,
                 avg_gr: 0.0,
                 meter: next_meter(meter),
             })
         }
-        BlockKind::Transient { attack, sustain, lookahead } => Box::new(Transient {
+        BlockKind::Transient { attack, sustain, lookahead, .. } => Box::new(Transient {
             attack: a.p(attack),
             sustain: a.p(sustain),
             ahead: Lookahead::new(*lookahead, a),
@@ -166,6 +167,9 @@ struct Compressor {
     rms: [f32; 2],
     /// The last output per channel (the feedback detector's input).
     last_out: [f32; 2],
+    /// The last gain applied per channel (linear, makeup included): with a detector chain, the
+    /// feedback detector hears the key times this, i.e. the output as the chain would shape it.
+    last_gain: [f32; 2],
     /// How long/hard it has been compressing (0..1), for the program-dependent release.
     sustain: f32,
     /// Slow average of the gain reduction (dB), for adaptive auto makeup.
@@ -179,6 +183,17 @@ impl Fx for Compressor {
     }
 
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        self.run(frames, None, ctx);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [Frame], key: &[Frame], ctx: &Ctx) {
+        self.run(frames, Some(key), ctx);
+    }
+}
+
+impl Compressor {
+    /// `key`: what the feed-forward detector hears instead of the input.
+    fn run(&mut self, frames: &mut [Frame], key: Option<&[Frame]>, ctx: &Ctx) {
         let sr = ctx.sr;
         let thr = self.threshold.update(ctx);
         let ratio = self.ratio.update(ctx).max(1.0);
@@ -206,10 +221,17 @@ impl Fx for Compressor {
         let sat_drive = 1.0 + 3.0 * sat;
         let sat_bias = 0.15 * sat;
 
-        for f in frames {
+        for (i, f) in frames.iter_mut().enumerate() {
             let input = *f;
-            // Detector input per channel: the input or the output (topology), linked or not.
-            let det = [0, 1].map(|ch| (1.0 - fb) * input[ch].abs() + fb * self.last_out[ch].abs());
+            let heard = key.map_or(input, |k| k[i]);
+            // Detector input per channel: the input or the output (topology), linked or not. With
+            // a detector chain, the key stands in for the input, and the key times the gain just
+            // applied for the output (the gain moves slowly: that is the output through the
+            // chain, without running the chain on it).
+            let det = [0, 1].map(|ch| {
+                let out = if key.is_some() { heard[ch].abs() * self.last_gain[ch] } else { self.last_out[ch].abs() };
+                (1.0 - fb) * heard[ch].abs() + fb * out
+            });
             let loud = det[0].max(det[1]);
             let mut level = [0.0; 2];
             for ch in 0..2 {
@@ -241,6 +263,7 @@ impl Fx for Compressor {
             self.avg_gr = avg_c * self.avg_gr + (1.0 - avg_c) * env;
             for ch in 0..2 {
                 let g = db_to_gain(-self.env[ch] + makeup_db + auto * self.avg_gr);
+                self.last_gain[ch] = g;
                 let mut y = delayed[ch] * g;
                 // The gain stage's colour: asymmetric soft saturation (even harmonics), more
                 // drive with more `saturation`.
@@ -275,14 +298,25 @@ impl Fx for Transient {
     }
 
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        self.run(frames, None, ctx);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [Frame], key: &[Frame], ctx: &Ctx) {
+        self.run(frames, Some(key), ctx);
+    }
+}
+
+impl Transient {
+    fn run(&mut self, frames: &mut [Frame], key: Option<&[Frame]>, ctx: &Ctx) {
         let sr = ctx.sr;
         let attack = self.attack.update(ctx);
         let sustain = self.sustain.update(ctx);
         let (fa, fr) = (coef(0.5, sr), coef(30.0, sr));
         let (sa, sr_) = (coef(25.0, sr), coef(200.0, sr));
         let gs = coef(1.0, sr);
-        for f in frames {
-            let x = f[0].abs().max(f[1].abs());
+        for (i, f) in frames.iter_mut().enumerate() {
+            let heard = key.map_or(*f, |k| k[i]);
+            let x = heard[0].abs().max(heard[1].abs());
             let c = if x > self.fast { fa } else { fr };
             self.fast = c * self.fast + (1.0 - c) * x;
             let c = if x > self.slow { sa } else { sr_ };
@@ -407,6 +441,16 @@ impl Fx for Gate {
     }
 
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        self.run(frames, None, ctx);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [Frame], key: &[Frame], ctx: &Ctx) {
+        self.run(frames, Some(key), ctx);
+    }
+}
+
+impl Gate {
+    fn run(&mut self, frames: &mut [Frame], key: Option<&[Frame]>, ctx: &Ctx) {
         let thr = self.threshold.update(ctx);
         let ratio = self.ratio.update(ctx).max(1.0);
         let range = self.range.update(ctx).abs();
@@ -414,8 +458,9 @@ impl Fx for Gate {
         let hold = (self.hold.update(ctx).max(0.0) * 0.001 * ctx.sr) as usize;
         let rel_c = coef(self.release.update(ctx), ctx.sr);
         let det = coef(10.0, ctx.sr);
-        for f in frames {
-            self.env = (f[0].abs().max(f[1].abs())).max(self.env * det);
+        for (i, f) in frames.iter_mut().enumerate() {
+            let heard = key.map_or(*f, |k| k[i]);
+            self.env = (heard[0].abs().max(heard[1].abs())).max(self.env * det);
             let below = thr - gain_to_db(self.env);
             let target = if below > 0.0 { (below * (ratio - 1.0)).min(range) } else { 0.0 };
             if below <= 0.0 {
@@ -456,12 +501,22 @@ impl Fx for DeEsser {
     }
 
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        self.run(frames, None, ctx);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [Frame], key: &[Frame], ctx: &Ctx) {
+        self.run(frames, Some(key), ctx);
+    }
+}
+
+impl DeEsser {
+    fn run(&mut self, frames: &mut [Frame], key: Option<&[Frame]>, ctx: &Ctx) {
         let freq = self.freq.update(ctx).clamp(1000.0, ctx.sr * 0.45);
         let thr = self.threshold.update(ctx);
         let range = self.range.update(ctx).abs();
         self.detector.set(EqShape::HighPass, freq, std::f32::consts::FRAC_1_SQRT_2, 0.0, ctx.sr);
         let (att, rel) = (coef(1.0, ctx.sr), coef(60.0, ctx.sr));
-        for f in frames.iter() {
+        for f in key.unwrap_or(frames) {
             let d = self.detector.tick(0.5 * (f[0] + f[1]), 0).abs();
             let c = if d > self.env { att } else { rel };
             self.env = c * self.env + (1.0 - c) * d;

@@ -68,7 +68,14 @@ true; P2 = expected by producers; P3 = nice to have.
   (`detector_chain = Chain.new { HighPass(...) }`, like `Delay`'s `feedback_chain`: the key
   signal is processed before detection; covers SC high-pass, de-essing by band, tilt) and an
   *external* key input (a second stereo input bus in VST3/CLAP, `AUDIO_IO_LAYOUTS` aux input;
-  `key = "external"`), for ducking and pumping.
+  `key = "external"`), for ducking and pumping. **Internal part built 2026-11-28** as
+  `detector_chain` on the compressors, `Transient`, `Gate`, `DeEsser` and `DynamicEq` (not
+  `Limiter`: its ceiling must watch the real signal; not `Rider` yet). A generic `Keyed` node
+  (`lib.rs`) runs the chain on a copy of the input and delays the audio by the chain's latency; the
+  block's detector reads the key (`Fx::process_keyed`). A feedback-topology compressor's detector
+  hears the key times the gain it just applied (the output as the chain would shape it, without
+  running the chain on the output). Meters in the chain measure the key; the chain view shows a
+  `detector` lane, the modal names the chain in its header. The external key input is next.
 - **P1 · One versatile compressor. Built 2026-11-21** (`fx/dynamics.rs`): `detector` (peak ↔
   RMS, `window`), `feedback` (feed-forward ↔ feedback, the dialled ratio kept), `ratio_curve`
   (local ratio rising from 1:1 to `ratio` over 30 dB), `program` (program-dependent release),

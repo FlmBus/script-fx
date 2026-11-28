@@ -1292,6 +1292,8 @@ mod tests {
             ("Blocks.DelayLine.new('d', { time = 60 })", "time must be 0..50 ms"),
             ("Blocks.TransientSplit.new('ts', {})", "needs an 'attack' and/or a 'sustain' chain"),
             ("Blocks.Feedback.new('fb', { amount = 50 })", "'chain' is required"),
+            ("Blocks.Limiter.new('l', { detector_chain = Chain.new() })", "unknown option 'detector_chain'"),
+            ("Blocks.Gate.new('g', { detector_chain = 3 })", "'detector_chain' must be a Chain"),
             ("Blocks.Feedback.new('fb', { amount = 120, chain = Chain.new() })", "amount must be -99..99 %"),
             ("Blocks.TransientSplit.new('ts', { attack = Chain.new(), lookahead = 30 })", "lookahead must be 0..20 ms"),
         ] {
