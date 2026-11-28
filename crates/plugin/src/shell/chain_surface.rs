@@ -79,11 +79,27 @@ impl ChainSurface {
         };
     }
 
-    /// ‹ › and ← →: the previous / next block along the chain (into containers, depth-first).
-    pub fn walk(&mut self, forward: bool, chain: &[BlockSpec], now: Instant) {
-        let (Some(id), None) = (&self.open, &self.motion) else { return };
-        let Some(next) = neighbour(chain, id, forward) else { return };
-        self.motion = Some(motion::Motion::new(motion::Kind::Pan { from: id.clone(), forward }, now));
+    /// ‹ › and ← →: the previous / next block along the chain (into containers, depth-first). A
+    /// step during a walk retargets it from where the camera and the sliding content are now, so
+    /// rapid clicks (or a held key) aren't lost. `editor_height` as for [`Ctx`].
+    pub fn walk(&mut self, forward: bool, chain: &[BlockSpec], editor_height: f32, now: Instant) {
+        let Some(id) = self.open.clone() else { return };
+        let Some(next) = neighbour(chain, &id, forward) else { return };
+        let target = self.target(editor_height);
+        let octaves = |r: iced::Rectangle| motion::octaves(motion::zoom_factor(r.size(), target.size()));
+        let node = self.node_rect(&id, editor_height);
+        let start = match self.motion.as_ref().map(|m| (&m.kind, m.progress(now))) {
+            None => motion::Pan { from: id.clone(), forward, view: motion::View::of(node, target), grid: octaves(node), alpha: 1.0, dx: 0.0 },
+            Some((motion::Kind::Pan(pan), p)) => {
+                let e = motion::ease(p);
+                let (shown, alpha, dx) = pan.body(&id, p);
+                // Whatever is on screen slides out from where it is.
+                motion::Pan { from: shown, forward, view: pan.view.towards(node, target, e), grid: lerp(pan.grid, octaves(node), e), alpha, dx }
+            }
+            // Opening or closing: the arrows aren't live yet (or any more).
+            Some(_) => return,
+        };
+        self.motion = Some(motion::Motion::new(motion::Kind::Pan(start), now));
         self.open = Some(next);
     }
 
@@ -186,15 +202,12 @@ impl ChainSurface {
                     grid: motion::grid_zoom(f.camera.scale, motion::zoom_factor(node.size(), target.size())),
                 })
             }
-            motion::Kind::Pan { from, forward } => {
+            motion::Kind::Pan(pan) => {
                 let e = motion::ease(p);
-                let from_rect = self.node_rect(from, ctx.editor_height);
-                let camera = motion::pan(from_rect, node, target, e);
-                let octaves = |r: iced::Rectangle| motion::octaves(motion::zoom_factor(r.size(), target.size()));
-                let grid = lerp(octaves(from_rect), octaves(node), e);
+                let camera = motion::pan(pan.view, node, target, e);
+                let grid = lerp(pan.grid, motion::octaves(motion::zoom_factor(node.size(), target.size())), e);
                 // The old content slides out, the new one in.
-                let dir = if *forward { 1.0 } else { -1.0 };
-                let (shown, alpha, dx) = if p < 0.5 { (from.clone(), 1.0 - 2.0 * p, -dir * 28.0 * 2.0 * p) } else { (id.to_string(), 2.0 * p - 1.0, dir * 28.0 * (2.0 - 2.0 * p)) };
+                let (shown, alpha, dx) = pan.body(id, p);
                 Some(Look {
                     camera,
                     body: Body { id: shown, scale: 1.0, at: target.position() + iced::Vector::new(dx, 0.0), alpha, title: true },
@@ -220,7 +233,7 @@ impl ChainSurface {
             (None, _) => [None, None],
             (Some(l), m) => {
                 let from = match m.as_ref().map(|m| &m.kind) {
-                    Some(motion::Kind::Pan { from, .. }) => Some(from.as_str()),
+                    Some(motion::Kind::Pan(pan)) => Some(pan.from.as_str()),
                     _ => None,
                 };
                 [open.filter(|_| !is_card || l.box_alpha >= 1.0), from]
@@ -310,7 +323,7 @@ impl ChainSurface {
                 let icon = icons::icon_rotated(icons::CHEVRON_RIGHT, 22.0, 2.0, colour, if forward { 0.0 } else { 180.0 });
                 let cursor = if live { iced::mouse::Interaction::Pointer } else { iced::mouse::Interaction::Idle };
                 let mut arrow = mouse_area(container(icon).center(Look::ARROW)).interaction(cursor);
-                if live && look.open >= 1.0 && self.motion.is_none() {
+                if live && look.open >= 1.0 && self.motion.as_ref().is_none_or(|m| matches!(m.kind, motion::Kind::Pan(_))) {
                     arrow = arrow.on_press(Message::Walk(forward));
                 }
                 layers = layers.push(pin(arrow).x(at.x).y(at.y));

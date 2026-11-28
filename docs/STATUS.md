@@ -149,9 +149,8 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    ones restyled, every block drawable from its knobs has a display; next live data through
    subscribed taps: Gain, Width, DC block still show a card). Band split and MonoBass have a `slope`
    (24/48 dB/oct, LR4/LR8); Haas takes negative delays (delays the other channel); knob groups as pages and choices
-   (same doc, §3). Walking the chain must take rapid clicks on ‹ › (and
-   repeated ← →): today a click is ignored until the running pan has finished; queue it or retarget the
-   pan from where it is. Not yet checked:
+   (same doc, §3). Walking the chain takes rapid clicks on ‹ › and repeated ← → (2026-11-28): a
+   step during a pan retargets it from where the camera and the sliding content are. Not yet checked:
    light mode, UI scale ≠ 100 %, a scrolled chain.
 4. **Blocks for professional chains** ([`research/blocks.md`](research/blocks.md) §4): next the
    sidechain (an internal detector chain on dynamics blocks, then an external key input), the

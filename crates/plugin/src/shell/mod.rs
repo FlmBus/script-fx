@@ -694,8 +694,9 @@ impl Shell {
             Message::Chain(chain_surface::Message::Walk(forward)) => {
                 self.now = Instant::now();
                 // Disjoint fields: the chain surface borrows mutably, the session only shared.
+                let editor_height = self.editor_height();
                 if let Some(cur) = &self.session.current {
-                    self.chain.walk(forward, &cur.patch.chain, self.now);
+                    self.chain.walk(forward, &cur.patch.chain, editor_height, self.now);
                 }
             }
             Message::Chain(chain_surface::Message::Knob(i, e)) => self.param_knob(i, e, &params, &shared),

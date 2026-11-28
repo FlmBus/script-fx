@@ -7,7 +7,8 @@
 //! runs geometrically (`z^e`), so the zoom speed feels even although it ends around 8×.
 //!
 //! Walking the chain with the modal open (‹ ›, ← →) pans the camera from one block to the next
-//! under the modal, which stays put.
+//! under the modal, which stays put. A step while a pan runs retargets it from where the camera
+//! is ([`View`]), so rapid clicks walk as fast as they come.
 //!
 //! All rectangles are in the patch window's coordinates.
 
@@ -86,15 +87,33 @@ pub fn open(node: Rectangle, target: Rectangle, e: f32) -> Frame {
     Frame { camera: Camera { scale: s, origin: o, offset: (m - o) * e }, rect, body_scale: k, body_at }
 }
 
-/// The camera while walking from block `a` to block `b` at eased progress `e`: the point under the
-/// modal's centre moves from one block's centre to the other's, the zoom from one factor to the
-/// other.
-pub fn pan(a: Rectangle, b: Rectangle, target: Rectangle, e: f32) -> Camera {
-    let (za, zb) = (zoom_factor(a.size(), target.size()), zoom_factor(b.size(), target.size()));
-    let scale = za * (zb / za).powf(e);
-    let (pa, pb, m) = (a.center(), b.center(), target.center());
-    let origin = Point::new(lerp(pa.x, pb.x, e), lerp(pa.y, pb.y, e));
-    Camera { scale, origin, offset: m - origin }
+/// Where the camera looks: the chain point under the modal's centre, and its zoom. A pan runs from
+/// one of these (a block, or wherever a pan that was cut short had got to) to a block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    pub point: Point,
+    pub scale: f32,
+}
+
+impl View {
+    /// The camera on block `r` with the modal open.
+    pub fn of(r: Rectangle, target: Rectangle) -> Self {
+        Self { point: r.center(), scale: zoom_factor(r.size(), target.size()) }
+    }
+
+    /// Part-way (`e`, eased) from here to the camera on block `b`.
+    pub fn towards(self, b: Rectangle, target: Rectangle, e: f32) -> Self {
+        let end = Self::of(b, target);
+        let scale = self.scale * (end.scale / self.scale).powf(e);
+        Self { point: Point::new(lerp(self.point.x, end.point.x, e), lerp(self.point.y, end.point.y, e)), scale }
+    }
+}
+
+/// The camera while walking from `a` to block `b` at eased progress `e`: the point under the
+/// modal's centre moves from `a`'s to the block's centre, the zoom from one factor to the other.
+pub fn pan(a: View, b: Rectangle, target: Rectangle, e: f32) -> Camera {
+    let v = a.towards(b, target, e);
+    Camera { scale: v.scale, origin: v.point, offset: target.center() - v.point }
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -106,8 +125,41 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 pub enum Kind {
     Open,
     Close,
-    /// From this block to the open one; `forward` = towards OUT.
-    Pan { from: String, forward: bool },
+    /// To the open block; `forward` = towards OUT.
+    Pan(Pan),
+}
+
+/// A walk along the chain: where it starts, and the content sliding out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pan {
+    /// The block whose content slides out (and isn't drawn in the chain meanwhile).
+    pub from: String,
+    pub forward: bool,
+    /// The camera at the start.
+    pub view: View,
+    /// The dot grid's zoom at the start (octaves).
+    pub grid: f32,
+    /// The outgoing content at the start: its opacity and horizontal offset (a retargeted pan
+    /// carries on from where the previous one had the content).
+    pub alpha: f32,
+    pub dx: f32,
+}
+
+impl Pan {
+    /// How far the content slides.
+    const SLIDE: f32 = 28.0;
+
+    /// The content at progress `p` (linear): which block's, its opacity, its offset. The old one
+    /// slides out in the first half, the new one (`to`) in during the second.
+    pub fn body(&self, to: &str, p: f32) -> (String, f32, f32) {
+        let dir = if self.forward { 1.0 } else { -1.0 };
+        if p < 0.5 {
+            let t = 2.0 * p;
+            (self.from.clone(), self.alpha * (1.0 - t), lerp(self.dx, -dir * Self::SLIDE, t))
+        } else {
+            (to.to_string(), 2.0 * p - 1.0, dir * Self::SLIDE * (2.0 - 2.0 * p))
+        }
+    }
 }
 
 /// A running transition.
@@ -139,7 +191,7 @@ impl Motion {
 
     fn length(&self) -> Duration {
         match self.kind {
-            Kind::Pan { .. } => Self::duration().mul_f32(1.15),
+            Kind::Pan(_) => Self::duration().mul_f32(1.15),
             _ => Self::duration(),
         }
     }
@@ -154,7 +206,7 @@ impl Motion {
         match self.kind {
             Kind::Open => self.progress(now),
             Kind::Close => 1.0 - self.progress(now),
-            Kind::Pan { .. } => 1.0,
+            Kind::Pan(_) => 1.0,
         }
     }
 
@@ -214,13 +266,34 @@ mod tests {
     #[test]
     fn a_pan_starts_and_ends_where_an_opening_ends() {
         let other = Rectangle { x: 420.0, y: 200.0, width: 96.0, height: 30.0 };
-        let start = pan(NODE, other, TARGET, 0.0);
-        let end = pan(NODE, other, TARGET, 1.0);
+        let start = pan(View::of(NODE, TARGET), other, TARGET, 0.0);
+        let end = pan(View::of(NODE, TARGET), other, TARGET, 1.0);
         let opened = open(NODE, TARGET, 1.0).camera;
         let p = Point::new(123.0, 45.0);
         assert!(close(start.map(p).x, opened.map(p).x) && close(start.map(p).y, opened.map(p).y));
         let c = end.map(other.center());
         assert!(close(c.x, TARGET.center().x) && close(c.y, TARGET.center().y));
+    }
+
+    #[test]
+    fn a_retargeted_pan_starts_where_the_camera_is() {
+        let (b, c) = (Rectangle { x: 420.0, ..NODE }, Rectangle { x: 560.0, width: 120.0, ..NODE });
+        // Cut a pan from NODE to b short half-way, carry on to c from there: no jump.
+        let mid = View::of(NODE, TARGET).towards(b, TARGET, 0.5);
+        let p = Point::new(10.0, 20.0);
+        let (was, now) = (pan(View::of(NODE, TARGET), b, TARGET, 0.5), pan(mid, c, TARGET, 0.0));
+        assert!(close(was.map(p).x, now.map(p).x) && close(was.map(p).y, now.map(p).y));
+        let end = pan(mid, c, TARGET, 1.0);
+        assert!(close(end.map(c.center()).x, TARGET.center().x));
+    }
+
+    #[test]
+    fn a_retargeted_slide_carries_on() {
+        let pan = Pan { from: "a".into(), forward: true, view: View::of(NODE, TARGET), grid: 3.0, alpha: 0.4, dx: -10.0 };
+        let (id, alpha, dx) = pan.body("b", 0.0);
+        assert_eq!((id.as_str(), alpha, dx), ("a", 0.4, -10.0));
+        let (id, alpha, _) = pan.body("b", 1.0);
+        assert_eq!((id.as_str(), alpha), ("b", 1.0));
     }
 
     #[test]
