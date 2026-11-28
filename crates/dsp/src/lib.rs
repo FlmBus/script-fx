@@ -398,6 +398,29 @@ impl SplitDetector {
     }
 }
 
+/// A chain whose output goes back into its input `delay` later, times `amount`. The chain runs
+/// in pieces no longer than the loop, so every sample it reads back has been made already; the
+/// chain's own latency is part of the loop.
+struct Feedback {
+    amount: P,
+    delay: P,
+    chain: Vec<Node>,
+    chain_latency: usize,
+    /// The chain's output, per channel.
+    lines: [fx::Line; 2],
+    buf: Vec<Frame>,
+}
+
+/// Longest `Feedback` loop, ms.
+const FEEDBACK_MAX_MS: f32 = 1000.0;
+
+/// Linear up to ±1, then bending towards ±2: keeps a loop with gain > 1 bounded.
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 1.0 { x } else { x.signum() * (2.0 - 1.0 / a) }
+}
+
 /// Longest lookahead of a split, ms (as on the dynamics blocks).
 const SPLIT_LOOKAHEAD_MS: f32 = 20.0;
 
@@ -464,6 +487,7 @@ pub(crate) enum Node {
     Meter { peak: f32, meter: usize },
     Split2(Box<Split2>),
     TransientSplit(Box<TransientSplit>),
+    Feedback(Box<Feedback>),
     Oversampled(Box<Oversampled>),
     /// Blocks from `fx` (distortion, filters, modulation, space, pitch, rhythm, dynamics).
     Fx(Box<dyn fx::Fx>),
@@ -643,6 +667,18 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
                 latency: ahead + chain_latency,
             }))
         }
+        BlockKind::Feedback { amount, delay, chain } => {
+            let chain = build_nodes(&chain.0, params, sr, max_frames, meter);
+            let max = (FEEDBACK_MAX_MS * 0.001 * sr).ceil() as usize + 2;
+            Node::Feedback(Box::new(Feedback {
+                amount: p(amount),
+                delay: p(delay),
+                chain_latency: chain_latency(&chain),
+                chain,
+                lines: [fx::Line::new(max), fx::Line::new(max)],
+                buf: frame_buf(max_frames),
+            }))
+        }
         BlockKind::BandSplit { crossovers, slope, bands, phase: Phase::Linear } => {
             let n = crossovers.len();
             let bands = chains(&bands.iter().collect::<Vec<_>>(), meter);
@@ -710,6 +746,7 @@ impl Node {
             Node::Parallel(p) => p.latency,
             Node::Split2(s) => s.latency,
             Node::TransientSplit(s) => s.latency,
+            Node::Feedback(f) => f.chain_latency,
             Node::Fx(f) => f.latency(),
             _ => 0,
         }
@@ -791,6 +828,7 @@ impl Node {
             }
             Node::Split2(s) => s.process(frames, ctx),
             Node::TransientSplit(s) => s.process(frames, ctx),
+            Node::Feedback(f) => f.process(frames, ctx),
             Node::Fx(f) => f.process(frames, ctx),
             Node::Oversampled(o) => {
                 let inner = Ctx { sr: sr * o.os.factor() as f32, ..*ctx };
@@ -922,6 +960,41 @@ impl TransientSplit {
         }
         for (i, f) in frames.iter_mut().enumerate() {
             *f = [self.bufs[0][i][0] + self.bufs[1][i][0], self.bufs[0][i][1] + self.bufs[1][i][1]];
+        }
+    }
+}
+
+impl Feedback {
+    fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        let n = frames.len();
+        let a = (self.amount.update(ctx) / 100.0).clamp(-0.99, 0.99);
+        // What the loop reads back: the chain's output this many samples ago (its latency is
+        // the rest of the loop).
+        let loop_len = self.delay.update(ctx).clamp(0.0, FEEDBACK_MAX_MS) * 0.001 * ctx.sr;
+        let d = (loop_len - self.chain_latency as f32).clamp(1.0, self.lines[0].max_delay());
+        let piece = (d as usize).max(1);
+        let mut start = 0;
+        while start < n {
+            let len = piece.min(n - start);
+            // The chain's settings smooth per call: the same speed in pieces.
+            let sub = Ctx {
+                k: 1.0 - (1.0 - ctx.k).powf(len as f32 / n as f32),
+                beat: ctx.beat.map(|b| b + start as f64 * ctx.tempo as f64 / 60.0 / ctx.sr as f64),
+                ..*ctx
+            };
+            for (i, (b, x)) in self.buf[..len].iter_mut().zip(&frames[start..start + len]).enumerate() {
+                // Output `i` of this piece reads the one `d` before it: `d − 1 − i` back from the
+                // newest made so far (≥ 0, the piece is no longer than `d`).
+                let ago = d - 1.0 - i as f32;
+                *b = [x[0] + soft_limit(a * self.lines[0].tap(ago)), x[1] + soft_limit(a * self.lines[1].tap(ago))];
+            }
+            process_nodes(&mut self.chain, &mut self.buf[..len], &sub);
+            for (y, out) in self.buf[..len].iter().zip(&mut frames[start..start + len]) {
+                self.lines[0].push(y[0]);
+                self.lines[1].push(y[1]);
+                *out = *y;
+            }
+            start += len;
         }
     }
 }

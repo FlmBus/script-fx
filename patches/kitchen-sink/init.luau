@@ -1,4 +1,4 @@
--- Kitchen Sink: every block in the catalogue (53), wired as one plausible chain, plus every
+-- Kitchen Sink: every block in the catalogue (54), wired as one plausible chain, plus every
 -- modulator. With the macros at their defaults it is a gentle mix-bus chain; the macros bring the
 -- wilder sections in. No surface of its own: the shell shows the macros as the default surface.
 --
@@ -79,6 +79,11 @@ local mangle = Blocks.Parallel.new("mangle", {
       vowel,
       Blocks.Resonator.new("reso", { notes = { "C2", "G2", "D3", "A3" }, decay = 700, mix = 25 }),
       Blocks.CombFilter.new("comb", { freq = 220, feedback = 55, mix = 25 }),
+      -- a short damped loop: rings metallic at ~330 Hz
+      Blocks.Feedback.new("metal", {
+        amount = 60, delay = 3,
+        chain = Chain.new { Blocks.LowPass.new("metal_lp", { freq = 5000 }) },
+      }),
       morph,
       Blocks.LadderFilter.new("ladder", { freq = 5000, resonance = 25, drive = 3 }),
     },

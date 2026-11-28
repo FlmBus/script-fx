@@ -52,7 +52,7 @@ plugins:
 | Space | Delay, Reverb, Shimmer |
 | Pitch | PitchShift, Granular |
 | Rhythm | Stutter |
-| Routing | MidSide, LeftRight, BandSplit, Parallel, TransientSplit |
+| Routing | MidSide, LeftRight, BandSplit, Parallel, TransientSplit, Feedback |
 
 Every block also takes `oversampling` (1, 2, 4, 8). Plus, outside the chain: macros and the
 modulators (Follow, LFO 1–3, Step). `patches/kitchen-sink` uses every block, every modulator.
@@ -166,7 +166,11 @@ each of these multiplies what the existing blocks can do.
 - **Feedback { chain, amount, delay }:** feeds a chain's output back into its input (the delay
   ≥ one block, with an optional limiter in the loop). Today only `Delay` has a feedback loop
   (`feedback_chain`). Opens resonators, Karplus-style plucks, custom reverbs, feedback
-  distortion.
+  distortion. **Built 2026-11-28** (`lib.rs`): `amount` % (−99..99, negative inverts each
+  repeat), `delay` 0.5–1000 ms (the loop's length, the chain's own latency counted in), a soft
+  limit in the loop (linear to ±1, bending towards ±2). The chain runs in pieces no longer than the
+  loop, so loops shorter than a sub-block work; its settings smooth at the same speed regardless.
+  Output = the chain's, no dry (a `Parallel` adds it).
 - **TransientSplit { attack, sustain }:** splits into transient and sustain parts (the
   `Transient` block's fast/slow detector), runs each through its own chain, sums them (they
   reconstruct exactly with the chains empty). Saturate only attacks, reverb only tails. The

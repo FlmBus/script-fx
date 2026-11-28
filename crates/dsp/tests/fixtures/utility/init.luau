@@ -13,6 +13,8 @@ local chain = Chain.new({
   Blocks.LeftRight.new("lr", { right = Chain.new({ Blocks.Haas.new("haas", { delay = 12, channel = "right" }) }) }),
   wide,
   Blocks.DelayLine.new("align", { time = 3.3 }),
+  Blocks.Feedback.new("loop", { amount = 70, delay = 0.6,
+    chain = Chain.new({ Blocks.LowPass.new("loop_lp", { freq = 3000 }), Blocks.Drive.new("loop_drive", { amount = 6 }) }) }),
   Blocks.TransientSplit.new("ts", { lookahead = 1,
     attack = Chain.new({ Blocks.Drive.new("hit", { amount = 6, oversampling = 2 }) }),
     sustain = Chain.new({ Blocks.LowPass.new("dark", { freq = 4000 }) }) }),

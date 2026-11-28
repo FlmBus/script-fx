@@ -55,6 +55,7 @@ pub(super) fn draws(kind: &BlockKind) -> bool {
             | BlockKind::BandSplit { .. }
             | BlockKind::Parallel { .. }
             | BlockKind::TransientSplit { .. }
+            | BlockKind::Feedback { .. }
             | BlockKind::Granular { .. }
             | BlockKind::Stutter { .. }
             | BlockKind::MidSide { .. }
@@ -130,6 +131,7 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
             }
         }
         BlockKind::MidSide { .. } => "encode · mid ‖ side · decode".into(),
+        BlockKind::Feedback { amount, delay, .. } => format!("amount {} · every {} ({})", show(amount), show(delay), ring_hz(v(delay))),
         BlockKind::TransientSplit { sensitivity, length, .. } => join(&[("sensitivity ", sensitivity), ("length ", length)]),
         BlockKind::LeftRight { .. } => "left ‖ right".into(),
         _ => String::new(),
@@ -220,6 +222,7 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
                 .collect::<Vec<_>>();
             routing(f, plot, &lanes, "∥", "Σ", mix.as_ref().map(|m| v(m) / 100.0));
         }
+        BlockKind::Feedback { amount, delay, chain } => feedback(f, plot, v(amount) / 100.0, v(delay), chain),
         BlockKind::TransientSplit { sensitivity, length, attack, sustain, .. } => transient_split(f, plot, v(sensitivity), v(length), attack, sustain),
         BlockKind::MidSide { mid, side } => routing(f, plot, &[("mid".into(), mid), ("side".into(), side)], "M/S", "L/R", None),
         BlockKind::LeftRight { left, right } => routing(f, plot, &[("left".into(), left), ("right".into(), right)], "L | R", "L+R", None),
@@ -1082,6 +1085,76 @@ fn routing(f: &mut Frame, plot: Plot, lanes: &[(String, &Chain)], split: &str, m
         label(f, a, Point::new(x0 - 8.0, y - 5.0), alignment::Horizontal::Right, muted());
         label(f, b, Point::new(x1 + 8.0, y - 5.0), alignment::Horizontal::Left, muted());
     }
+}
+
+/// What a loop of `ms` rings at (its repeat rate as a pitch).
+fn ring_hz(ms: f32) -> String {
+    let hz = 1000.0 / ms.max(0.01);
+    if hz >= 1000.0 { format!("{:.1} kHz", hz / 1000.0) } else { format!("{hz:.0} Hz") }
+}
+
+/// The loop: in → Σ → the chain's blocks → out, and the wire from the chain's output back into
+/// Σ with what it carries (× amount, every delay). Below, the repeats of one hit at their
+/// levels (`amount`ⁿ, the chain's own gain left out), on a fixed axis of eight loops.
+fn feedback(f: &mut Frame, plot: Plot, amount: f32, delay_ms: f32, chain: &Chain) {
+    let wire = Stroke::default().with_color(ink(0.22)).with_width(1.2);
+    let cy = plot.y + 30.0;
+    let (xi, xo) = (plot.x + 6.0, plot.x + plot.w - 6.0);
+    let xs = plot.x + 44.0;
+    for x in [xi, xo] {
+        f.stroke(&Path::circle(Point::new(x, cy), 4.0), Stroke::default().with_color(muted()).with_width(1.5));
+    }
+    f.stroke(&Path::line(Point::new(xi + 4.0, cy), Point::new(xo - 4.0, cy)), wire);
+    // The chain's blocks, then the tap the loop leaves from.
+    let blocks: &[BlockSpec] = &chain.0;
+    let mut cx = xs + 26.0;
+    let room = ((xo - 60.0 - cx) / 70.0).floor().max(0.0) as usize;
+    for (k, b) in blocks.iter().enumerate() {
+        if k >= room {
+            label(f, &format!("+{}", blocks.len() - k), Point::new(cx, cy - 5.0), alignment::Horizontal::Left, muted());
+            cx += 24.0;
+            break;
+        }
+        chip(f, Rectangle { x: cx, y: cy - 11.0, width: 62.0, height: 22.0 }, &b.id);
+        cx += 70.0;
+    }
+    let tap = cx + 6.0;
+    let low = cy + 30.0;
+    let back = Path::new(|b| {
+        b.move_to(Point::new(tap, cy));
+        b.line_to(Point::new(tap, low));
+        b.line_to(Point::new(xs, low));
+        b.line_to(Point::new(xs, cy + 11.0));
+    });
+    f.stroke(&back, curve().with_width(1.4));
+    f.fill(&Path::circle(Point::new(tap, cy), 2.5), theme::c().frame_ink);
+    chip(f, Rectangle { x: xs - 15.0, y: cy - 11.0, width: 30.0, height: 22.0 }, "Σ");
+    label(f, &format!("× {:.0} % · {}", amount * 100.0, trim_ms(delay_ms)), Point::new((xs + tap) / 2.0, low + 4.0), alignment::Horizontal::Center, theme::c().frame_ink);
+
+    // One hit and its repeats, over eight loops.
+    let p = Plot { x: plot.x + 28.0, y: low + 26.0, w: plot.w - 34.0, h: plot.y + plot.h - 13.0 - (low + 26.0) };
+    let mid = p.y + p.h / 2.0;
+    f.stroke(&Path::line(Point::new(p.x, mid), Point::new(p.x + p.w, mid)), zero());
+    for k in 0..=8 {
+        xtick(f, p, k as f32 / 8.0, "");
+    }
+    label(f, &trim_ms(delay_ms * 8.0), Point::new(p.x + p.w, p.y + p.h + 3.0), alignment::Horizontal::Right, faint());
+    label(f, "0", Point::new(p.x, p.y + p.h + 3.0), alignment::Horizontal::Center, faint());
+    for k in 0..8 {
+        let g = amount.powi(k as i32);
+        if g.abs() < 0.003 {
+            break;
+        }
+        let x = p.px(k as f32 / 8.0);
+        let h = g * p.h / 2.0;
+        f.stroke(&Path::line(Point::new(x, mid), Point::new(x, mid - h)), if k == 0 { Stroke::default().with_color(muted()).with_width(2.0) } else { curve() });
+        f.fill(&Path::circle(Point::new(x, mid - h), 2.5), if k == 0 { muted() } else { theme::c().frame_ink });
+    }
+}
+
+/// "10 ms", "2.5 ms", "1.2 s".
+fn trim_ms(ms: f32) -> String {
+    if ms >= 1000.0 { format!("{} s", trim(ms / 1000.0)) } else { format!("{} ms", trim(ms)) }
 }
 
 /// Two hits split the way the DSP splits them (`preview::transient_share`): each column's peak,

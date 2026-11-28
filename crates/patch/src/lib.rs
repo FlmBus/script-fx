@@ -1291,6 +1291,8 @@ mod tests {
             ("Blocks.DCBlock.new('dc', { freq = 5 })", "unknown option 'freq'"),
             ("Blocks.DelayLine.new('d', { time = 60 })", "time must be 0..50 ms"),
             ("Blocks.TransientSplit.new('ts', {})", "needs an 'attack' and/or a 'sustain' chain"),
+            ("Blocks.Feedback.new('fb', { amount = 50 })", "'chain' is required"),
+            ("Blocks.Feedback.new('fb', { amount = 120, chain = Chain.new() })", "amount must be -99..99 %"),
             ("Blocks.TransientSplit.new('ts', { attack = Chain.new(), lookahead = 30 })", "lookahead must be 0..20 ms"),
         ] {
             let err = load(&format!("return Patch.new('T', {{ chain = Chain.new {{ {src} }} }})")).err().unwrap().to_string();

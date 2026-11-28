@@ -660,3 +660,40 @@ fn transient_split_sends_the_hits_one_way_and_the_tails_the_other() {
     assert!(at(&sustain, 100.0) > 0.8 * dry(100.0), "the tail is sustain");
     assert!(at(&sustain, 0.0) < 0.4 * dry(0.0), "the start mostly isn't: {} of {}", at(&sustain, 0.0), dry(0.0));
 }
+
+#[test]
+fn feedback_repeats_the_chain_every_delay() {
+    let y = through("Blocks.Feedback.new('fb', { amount = 50, delay = 10, chain = Chain.new { Blocks.Gain.new('g') } })", impulse(2000));
+    for (at, want) in [(0, 1.0), (480, 0.5), (960, 0.25), (1440, 0.125)] {
+        assert!((y[at][0] - want).abs() < 1e-4, "at {at}: {} (want {want})", y[at][0]);
+    }
+    let between: f32 = y[1..480].iter().chain(&y[481..960]).map(|f| f[0].abs()).sum();
+    assert!(between < 1e-4, "{between}");
+    // Negative amount: every repeat flips.
+    let y = through("Blocks.Feedback.new('fb', { amount = -50, delay = 10, chain = Chain.new { Blocks.Gain.new('g') } })", impulse(1000));
+    assert!((y[480][0] + 0.5).abs() < 1e-4 && (y[960][0] - 0.25).abs() < 1e-4);
+}
+
+#[test]
+fn feedback_loops_shorter_than_a_block_and_counts_the_chain_latency() {
+    // 0.5 ms = 24 samples, shorter than a 32-frame sub-block.
+    let y = through("Blocks.Feedback.new('fb', { amount = 50, delay = 0.5, chain = Chain.new { Blocks.Gain.new('g') } })", impulse(200));
+    assert!((y[24][0] - 0.5).abs() < 1e-4 && (y[48][0] - 0.25).abs() < 1e-4, "{} {}", y[24][0], y[48][0]);
+    // An oversampled block in the loop has latency L: the first output comes L late (reported),
+    // the repeats still every 10 ms.
+    let chain = "Blocks.Feedback.new('fb', { amount = 50, delay = 10, chain = Chain.new { Blocks.Gain.new('g', { oversampling = 2 }) } })";
+    let lat = graph(chain).latency();
+    assert!(lat > 0);
+    let y = through(chain, impulse(2000));
+    let first = (0..2000).max_by(|&a, &b| y[a][0].abs().total_cmp(&y[b][0].abs())).unwrap();
+    let second = (first + 200..2000).max_by(|&a, &b| y[a][0].abs().total_cmp(&y[b][0].abs())).unwrap();
+    assert_eq!(first, lat);
+    assert_eq!(second - first, 480);
+}
+
+#[test]
+fn feedback_stays_bounded_with_gain_in_the_loop() {
+    let y = through("Blocks.Feedback.new('fb', { amount = 99, delay = 3, chain = Chain.new { Blocks.Gain.new('g', { db = 12 }) } })", sine(300.0, -6.0, 1.0));
+    assert!(all_finite(&y));
+    assert!(peak(&y, 0) < 4.0 * 2.5, "{}", peak(&y, 0));
+}

@@ -571,6 +571,8 @@ define("TransientSplit", "transient_split", { pct("sensitivity", 0, 100, 50), ms
   if not o.attack and not o.sustain then return "needs an 'attack' and/or a 'sustain' chain" end
   return check_lookahead(o)
 end)
+-- the chain's output goes back into its input `delay` ms later, times `amount` (soft-limited)
+define("Feedback", "feedback", { pct("amount", -99, 99, 50), ms("delay", 0.5, 1000, 10), "chain:chain!" })
 -- mix (exactly 2 branches): a crossfade, 0 % = first, 100 % = second; without it, the branches are summed
 define("Parallel", "parallel", { "branches:chains!", pct("mix", 0, 100, 50, { optional = true }) }, function(o)
   if #o.branches < 2 then return "needs at least 2 branches" end

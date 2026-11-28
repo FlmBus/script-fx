@@ -497,6 +497,15 @@ pub enum BlockKind {
         #[serde(default)]
         sustain: Chain,
     },
+    /// Feeds `chain`'s output back into its input `delay` ms later, scaled by `amount` % (a soft
+    /// limit in the loop keeps it bounded). The output is the chain's: resonators, plucks,
+    /// feedback distortion, custom echoes and reverbs.
+    Feedback {
+        amount: ParamRef,
+        /// The loop's length, ms (the chain's own latency included).
+        delay: ParamRef,
+        chain: Chain,
+    },
     /// Every branch gets the full signal; outputs are summed. With `mix` (exactly
     /// two branches) it crossfades instead: 0 % = first branch only, 100 % = second.
     Parallel {
@@ -549,6 +558,7 @@ impl BlockKind {
             BlockKind::Parallel { branches, .. } => branches.iter().collect(),
             BlockKind::MidSide { mid, side } => vec![mid, side],
             BlockKind::TransientSplit { attack, sustain, .. } => vec![attack, sustain],
+            BlockKind::Feedback { chain, .. } => vec![chain],
             BlockKind::LeftRight { left, right } => vec![left, right],
             BlockKind::Delay { feedback_chain, .. } => vec![feedback_chain],
             _ => Vec::new(),

@@ -400,6 +400,7 @@ impl<'a> Cx<'a> {
             BlockKind::BandSplit { crossovers, .. } => Some(crossovers.iter().map(|r| hz(self.plain(*r))).collect::<Vec<_>>().join(" · ")),
             BlockKind::Parallel { mix: Some(m), .. } => Some(format!("mix {}", self.show(*m))),
             BlockKind::TransientSplit { sensitivity, length, .. } => Some(format!("{} · {}", self.show(*sensitivity), self.show(*length))),
+            BlockKind::Feedback { amount, delay, .. } => Some(format!("{} · {}", self.show(*amount), self.show(*delay))),
             _ => None,
         }
     }
@@ -488,6 +489,7 @@ fn slots(kind: &BlockKind) -> Option<Vec<(String, &[BlockSpec])>> {
         }
         BlockKind::MidSide { mid, side } => vec![("mid".into(), s(mid)), ("side".into(), s(side))],
         BlockKind::TransientSplit { attack, sustain, .. } => vec![("attack".into(), s(attack)), ("sustain".into(), s(sustain))],
+        BlockKind::Feedback { chain, .. } => vec![("loop".into(), s(chain))],
         BlockKind::LeftRight { left, right } => vec![("left".into(), s(left)), ("right".into(), s(right))],
         BlockKind::Delay { feedback_chain, .. } if !feedback_chain.0.is_empty() => vec![("fb".into(), s(feedback_chain))],
         _ => return None,

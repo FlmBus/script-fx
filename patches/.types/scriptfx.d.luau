@@ -205,6 +205,9 @@ end
 declare extern type TransientSplitBlock extends Block with
   params: { sensitivity: Param, length: Param }
 end
+declare extern type FeedbackBlock extends Block with
+  params: { amount: Param, delay: Param }
+end
 declare extern type ParallelBlock extends Block with
   params: { mix: Param }
 end
@@ -424,6 +427,12 @@ declare Blocks: {
   --- sensitivity % (default 50; 100 = the smallest rise counts), length ms (5..200, default 25: how long
   --- a hit stays in `attack`), lookahead ms (0..20, fixed: latency; catches the very start of the hit)
   TransientSplit: { new: (id: string, o: { attack: Chain?, sustain: Chain?, sensitivity: Setting?, length: Setting?, lookahead: number?, oversampling: number? }) -> TransientSplitBlock },
+  --- Routing · feedback loop: the Chain's output goes back into its input `delay` ms later (0.5..1000,
+  --- default 10; the chain's own latency counts towards it), times amount % (-99..99, default 50; negative
+  --- = inverted). A soft limit in the loop keeps it bounded. The output is the chain's (no dry; wrap it in
+  --- a Parallel for that). Resonators (delay = 1000 / Hz), Karplus-style plucks (a LowPass in the chain),
+  --- feedback distortion, custom echoes and reverbs
+  Feedback: { new: (id: string, o: { chain: Chain, amount: Setting?, delay: Setting?, oversampling: number? }) -> FeedbackBlock },
   --- Routing · every branch gets the full signal, outputs summed; with mix (exactly 2 branches) a
   --- crossfade instead: 0 % = first, 100 % = second. Chain.new() = a dry branch
   Parallel: { new: (id: string, o: { branches: { Chain }, mix: Setting?, oversampling: number? }) -> ParallelBlock },
