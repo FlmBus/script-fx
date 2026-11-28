@@ -622,3 +622,41 @@ fn delay_line_with_a_moving_time_bends_the_pitch() {
     let t = &y[4800..19_200];
     assert!(tone_db(t, 990.0, 0) > tone_db(t, 1000.0, 0) + 10.0, "{} vs {}", tone_db(t, 990.0, 0), tone_db(t, 1000.0, 0));
 }
+
+/// Decaying 200 Hz hits every 250 ms (a drum loop's shape).
+fn hits(secs: f32) -> Vec<Frame> {
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let t = (i % 12_000) as f32 / SR;
+            let x = 0.5 * (std::f32::consts::TAU * 200.0 * t).sin() * (-t / 0.06).exp();
+            [x, 0.8 * x]
+        })
+        .collect()
+}
+
+#[test]
+fn transient_split_reconstructs_exactly_with_empty_chains() {
+    let x = hits(1.0);
+    let y = through("Blocks.TransientSplit.new('ts', { attack = Chain.new() })", x.clone());
+    assert!(y.iter().zip(&x).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
+    // With lookahead: the same signal, later by exactly the lookahead.
+    let g = graph("Blocks.TransientSplit.new('ts', { lookahead = 2, sustain = Chain.new() })");
+    assert_eq!(g.latency(), 96);
+    let y = through("Blocks.TransientSplit.new('ts', { lookahead = 2, sustain = Chain.new() })", x.clone());
+    assert!(y[96..].iter().zip(&x).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6));
+}
+
+#[test]
+fn transient_split_sends_the_hits_one_way_and_the_tails_the_other() {
+    let mute = "Chain.new { Blocks.Gain.new('mute', { db = -120 }) }";
+    let x = hits(1.0);
+    let attack = through(&format!("Blocks.TransientSplit.new('ts', {{ lookahead = 2, sustain = {mute} }})"), x.clone());
+    let sustain = through(&format!("Blocks.TransientSplit.new('ts', {{ lookahead = 2, attack = {mute} }})"), x.clone());
+    // The third hit (settled detector): its start vs. 100 ms in, compensating the lookahead.
+    let at = |y: &[Frame], ms: f32| peak(&y[24_000 + 96 + (ms * 48.0) as usize..][..480], 0);
+    let dry = |ms: f32| peak(&x[24_000 + (ms * 48.0) as usize..][..480], 0);
+    assert!(at(&attack, 0.0) > 0.6 * dry(0.0), "the hit's start is attack: {} of {}", at(&attack, 0.0), dry(0.0));
+    assert!(at(&attack, 100.0) < 0.2 * dry(100.0), "the tail isn't: {} of {}", at(&attack, 100.0), dry(100.0));
+    assert!(at(&sustain, 100.0) > 0.8 * dry(100.0), "the tail is sustain");
+    assert!(at(&sustain, 0.0) < 0.4 * dry(0.0), "the start mostly isn't: {} of {}", at(&sustain, 0.0), dry(0.0));
+}

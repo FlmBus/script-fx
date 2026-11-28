@@ -44,6 +44,14 @@ pub fn sweep_db(kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, freqs: &[f32], s
     Some(freqs.iter().map(|&f| bq.magnitude_db(f, SR)).collect())
 }
 
+/// The transient share (0..1) a `TransientSplit` gives each sample of `levels` (the louder
+/// channel's magnitude), at `sr`: what goes to its `attack` chain (the rest goes to `sustain`).
+pub fn transient_share(sensitivity: f32, length: f32, levels: &[f32], sr: f32) -> Vec<f32> {
+    let k = crate::SplitCoefs::new(sensitivity, length, sr);
+    let mut d = crate::SplitDetector::default();
+    levels.iter().map(|&x| d.step(x, &k)).collect()
+}
+
 /// Output for input `x` (−1..1), or `None` if the block isn't a waveshaper. The wavefolder's DC
 /// blocker is left out (it only removes the bias' offset over time).
 pub fn transfer(kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, x: f32) -> Option<f32> {

@@ -202,6 +202,9 @@ end
 declare extern type BandSplitBlock extends Block with
   params: { crossovers: { Param }, slope: Param }
 end
+declare extern type TransientSplitBlock extends Block with
+  params: { sensitivity: Param, length: Param }
+end
 declare extern type ParallelBlock extends Block with
   params: { mix: Param }
 end
@@ -416,6 +419,11 @@ declare Blocks: {
   --- each band is processed by its Chain, then all are summed. phase "linear": complementary linear-phase
   --- bands (no phase shift between them, reconstructs exactly; ~90 ms latency)
   BandSplit: { new: (id: string, o: { crossovers: { Setting }, slope: Setting?, bands: { Chain }, phase: Phase?, oversampling: number? }) -> BandSplitBlock },
+  --- Routing · splits into the transient part (attack) and the rest (sustain), runs each through its
+  --- Chain, sums them (exact with both empty): saturate only the hits, reverb only the tails.
+  --- sensitivity % (default 50; 100 = the smallest rise counts), length ms (5..200, default 25: how long
+  --- a hit stays in `attack`), lookahead ms (0..20, fixed: latency; catches the very start of the hit)
+  TransientSplit: { new: (id: string, o: { attack: Chain?, sustain: Chain?, sensitivity: Setting?, length: Setting?, lookahead: number?, oversampling: number? }) -> TransientSplitBlock },
   --- Routing · every branch gets the full signal, outputs summed; with mix (exactly 2 branches) a
   --- crossfade instead: 0 % = first, 100 % = second. Chain.new() = a dry branch
   Parallel: { new: (id: string, o: { branches: { Chain }, mix: Setting?, oversampling: number? }) -> ParallelBlock },

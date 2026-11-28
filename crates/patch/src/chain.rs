@@ -481,6 +481,22 @@ pub enum BlockKind {
         range: ParamRef,
         lookahead: Option<f32>,
     },
+    /// Splits into a transient and a sustain part by a fast and a slow envelope (where the fast one
+    /// is above the slow one, the signal is transient), runs each through its chain and sums them:
+    /// with both chains empty it reconstructs exactly.
+    TransientSplit {
+        /// How easily a rise counts as a transient, % (100 = 1 dB of fast over slow is fully
+        /// transient, 0 = 12 dB).
+        sensitivity: ParamRef,
+        /// How long a transient lasts, ms (the slow envelope's attack).
+        length: ParamRef,
+        /// ms (0..20, fixed: it is latency): the split moves before the hit arrives.
+        lookahead: Option<f32>,
+        #[serde(default)]
+        attack: Chain,
+        #[serde(default)]
+        sustain: Chain,
+    },
     /// Every branch gets the full signal; outputs are summed. With `mix` (exactly
     /// two branches) it crossfades instead: 0 % = first branch only, 100 % = second.
     Parallel {
@@ -532,6 +548,7 @@ impl BlockKind {
             BlockKind::BandSplit { bands, .. } => bands.iter().collect(),
             BlockKind::Parallel { branches, .. } => branches.iter().collect(),
             BlockKind::MidSide { mid, side } => vec![mid, side],
+            BlockKind::TransientSplit { attack, sustain, .. } => vec![attack, sustain],
             BlockKind::LeftRight { left, right } => vec![left, right],
             BlockKind::Delay { feedback_chain, .. } => vec![feedback_chain],
             _ => Vec::new(),

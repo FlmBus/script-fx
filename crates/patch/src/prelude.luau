@@ -564,6 +564,13 @@ define("BandSplit", "band_split", { hz("crossovers", 20, 20000, 1000, { list = t
     if o.crossovers[i] <= o.crossovers[i - 1] then return "crossovers must be in ascending order" end
   end
 end)
+-- attack/sustain: the transient and the sustain part, each through its chain, then summed (exact
+-- with both empty); sensitivity: how small a rise still counts; length: how long a transient lasts
+define("TransientSplit", "transient_split", { pct("sensitivity", 0, 100, 50), ms("length", 5, 200, 25), "lookahead:number",
+                                              "attack:chain", "sustain:chain" }, function(o)
+  if not o.attack and not o.sustain then return "needs an 'attack' and/or a 'sustain' chain" end
+  return check_lookahead(o)
+end)
 -- mix (exactly 2 branches): a crossfade, 0 % = first, 100 % = second; without it, the branches are summed
 define("Parallel", "parallel", { "branches:chains!", pct("mix", 0, 100, 50, { optional = true }) }, function(o)
   if #o.branches < 2 then return "needs at least 2 branches" end

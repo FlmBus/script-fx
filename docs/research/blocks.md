@@ -52,7 +52,7 @@ plugins:
 | Space | Delay, Reverb, Shimmer |
 | Pitch | PitchShift, Granular |
 | Rhythm | Stutter |
-| Routing | MidSide, LeftRight, BandSplit, Parallel |
+| Routing | MidSide, LeftRight, BandSplit, Parallel, TransientSplit |
 
 Every block also takes `oversampling` (1, 2, 4, 8). Plus, outside the chain: macros and the
 modulators (Follow, LFO 1–3, Step). `patches/kitchen-sink` uses every block, every modulator.
@@ -170,7 +170,11 @@ each of these multiplies what the existing blocks can do.
 - **TransientSplit { attack, sustain }:** splits into transient and sustain parts (the
   `Transient` block's fast/slow detector), runs each through its own chain, sums them (they
   reconstruct exactly with the chains empty). Saturate only attacks, reverb only tails. The
-  dynamic counterpart to `BandSplit` / `MidSide`: very strong for mixing.
+  dynamic counterpart to `BandSplit` / `MidSide`: very strong for mixing. **Built 2026-11-28**
+  (`lib.rs`, `SplitDetector`): `sensitivity` % (how many dB of fast over slow count as fully
+  transient: 12 dB at 0 %, 1 dB at 100 %), `length` ms (the slow envelope's attack: how long a hit
+  stays in `attack`), `lookahead` (fixed, latency). The split is a gain `w` and `1 − w`, so the
+  parts sum to the input exactly. The display runs the same detector over two synthetic hits.
 - **LevelSplit { loud, quiet }:** the same by level (threshold, knee): upward compression,
   saturation that only hits loud passages, a gate's "below" branch as its own chain.
 - **Mono / Swap:** sum to mono, swap L/R, take one channel. Small utilities; `LeftRight` with

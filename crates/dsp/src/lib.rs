@@ -330,6 +330,77 @@ struct Parallel {
     mix: Option<P>,
 }
 
+/// The transient and the sustain part, each through its chain, summed. The split is a gain
+/// `w` (0..1) from a fast and a slow envelope, as in the `Transient` block: transient = `w·x`,
+/// sustain = `(1 − w)·x`, so the two add up to the input exactly.
+struct TransientSplit {
+    sensitivity: P,
+    length: P,
+    /// Lookahead, samples: the audio is delayed, the detector isn't.
+    ahead: usize,
+    lines: [fx::Line; 2],
+    detector: SplitDetector,
+    chains: [Vec<Node>; 2],
+    bufs: [Vec<Frame>; 2],
+    align: Vec<Delay>,
+    latency: usize,
+}
+
+/// The transient share (0..1) of a signal, sample by sample: a fast and a slow envelope, as in
+/// the `Transient` block. Shared with the display (`preview::transient_share`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SplitDetector {
+    fast: f32,
+    slow: f32,
+    /// The share, smoothed over ~1 ms.
+    w: f32,
+}
+
+/// [`SplitDetector`]'s coefficients for one sub-block.
+pub(crate) struct SplitCoefs {
+    fa: f32,
+    fr: f32,
+    sa: f32,
+    sr: f32,
+    ws: f32,
+    /// How many dB of fast over slow are fully transient.
+    full: f32,
+}
+
+impl SplitCoefs {
+    /// `sensitivity` %: 100 → 1 dB of fast over slow is fully transient, 0 → 12 dB. `length` ms:
+    /// fast 0.5 ms up and `length` down, slow `length` up and 8 × `length` down: a hit lifts the
+    /// fast envelope at once, the slow one catches up within about `length`.
+    pub(crate) fn new(sensitivity: f32, length: f32, sr: f32) -> Self {
+        let len = length.clamp(1.0, 1000.0);
+        Self {
+            fa: coef(0.5, sr),
+            fr: coef(len, sr),
+            sa: coef(len, sr),
+            sr: coef(8.0 * len, sr),
+            ws: coef(1.0, sr),
+            full: 1.0 + 11.0 * (1.0 - (sensitivity / 100.0).clamp(0.0, 1.0)),
+        }
+    }
+}
+
+impl SplitDetector {
+    /// The share after a sample whose level (the louder channel) is `x`.
+    #[inline]
+    pub(crate) fn step(&mut self, x: f32, k: &SplitCoefs) -> f32 {
+        let c = if x > self.fast { k.fa } else { k.fr };
+        self.fast = c * self.fast + (1.0 - c) * x;
+        let c = if x > self.slow { k.sa } else { k.sr };
+        self.slow = c * self.slow + (1.0 - c) * x;
+        let target = ((gain_to_db(self.fast) - gain_to_db(self.slow)) / k.full).clamp(0.0, 1.0);
+        self.w = k.ws * self.w + (1.0 - k.ws) * target;
+        self.w
+    }
+}
+
+/// Longest lookahead of a split, ms (as on the dynamics blocks).
+const SPLIT_LOOKAHEAD_MS: f32 = 20.0;
+
 fn frame_buf(max_frames: usize) -> Vec<Frame> {
     vec![[0.0; 2]; max_frames]
 }
@@ -392,6 +463,7 @@ pub(crate) enum Node {
     DcBlock { x1: [f32; 2], y1: [f32; 2] },
     Meter { peak: f32, meter: usize },
     Split2(Box<Split2>),
+    TransientSplit(Box<TransientSplit>),
     Oversampled(Box<Oversampled>),
     /// Blocks from `fx` (distortion, filters, modulation, space, pitch, rhythm, dynamics).
     Fx(Box<dyn fx::Fx>),
@@ -554,6 +626,23 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
                 latency,
             }))
         }
+        BlockKind::TransientSplit { sensitivity, length, lookahead, .. } => {
+            let built = chains(&kind.sub_chains(), meter);
+            let (align, chain_latency) = align(&built);
+            let ahead = (lookahead.unwrap_or(0.0).clamp(0.0, SPLIT_LOOKAHEAD_MS) * 0.001 * sr).round() as usize;
+            let [a, b]: [Vec<Node>; 2] = built.try_into().ok().expect("two sub-chains");
+            Node::TransientSplit(Box::new(TransientSplit {
+                sensitivity: p(sensitivity),
+                length: p(length),
+                ahead,
+                lines: [fx::Line::new(ahead + 1), fx::Line::new(ahead + 1)],
+                detector: SplitDetector::default(),
+                chains: [a, b],
+                bufs: [frame_buf(max_frames), frame_buf(max_frames)],
+                align,
+                latency: ahead + chain_latency,
+            }))
+        }
         BlockKind::BandSplit { crossovers, slope, bands, phase: Phase::Linear } => {
             let n = crossovers.len();
             let bands = chains(&bands.iter().collect::<Vec<_>>(), meter);
@@ -620,6 +709,7 @@ impl Node {
             Node::LinearSplit(l) => l.latency(),
             Node::Parallel(p) => p.latency,
             Node::Split2(s) => s.latency,
+            Node::TransientSplit(s) => s.latency,
             Node::Fx(f) => f.latency(),
             _ => 0,
         }
@@ -700,6 +790,7 @@ impl Node {
                 ctx.meters[*meter].store(level, Ordering::Relaxed);
             }
             Node::Split2(s) => s.process(frames, ctx),
+            Node::TransientSplit(s) => s.process(frames, ctx),
             Node::Fx(f) => f.process(frames, ctx),
             Node::Oversampled(o) => {
                 let inner = Ctx { sr: sr * o.os.factor() as f32, ..*ctx };
@@ -804,6 +895,33 @@ impl Split2 {
                 SplitMode::MidSide => [a + b, a - b],
                 SplitMode::LeftRight => [a, b],
             };
+        }
+    }
+}
+
+impl TransientSplit {
+    fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        let n = frames.len();
+        let k = SplitCoefs::new(self.sensitivity.update(ctx), self.length.update(ctx), ctx.sr);
+        let [t_buf, s_buf] = &mut self.bufs;
+        for (i, f) in frames.iter().enumerate() {
+            let w = self.detector.step(f[0].abs().max(f[1].abs()), &k);
+            let d = if self.ahead == 0 {
+                *f
+            } else {
+                self.lines[0].push(f[0]);
+                self.lines[1].push(f[1]);
+                [self.lines[0].at(self.ahead), self.lines[1].at(self.ahead)]
+            };
+            t_buf[i] = [d[0] * w, d[1] * w];
+            s_buf[i] = [d[0] - t_buf[i][0], d[1] - t_buf[i][1]];
+        }
+        for ((chain, buf), d) in self.chains.iter_mut().zip(self.bufs.iter_mut()).zip(&mut self.align) {
+            process_nodes(chain, &mut buf[..n], ctx);
+            d.process(&mut buf[..n]);
+        }
+        for (i, f) in frames.iter_mut().enumerate() {
+            *f = [self.bufs[0][i][0] + self.bufs[1][i][0], self.bufs[0][i][1] + self.bufs[1][i][1]];
         }
     }
 }

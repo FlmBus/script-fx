@@ -1289,6 +1289,9 @@ mod tests {
             ("Blocks.MidSide.new('ms', {})", "needs a 'mid' and/or a 'side' chain"),
             ("Blocks.LeftRight.new('lr', { left = 3 })", "'left' must be a Chain"),
             ("Blocks.DCBlock.new('dc', { freq = 5 })", "unknown option 'freq'"),
+            ("Blocks.DelayLine.new('d', { time = 60 })", "time must be 0..50 ms"),
+            ("Blocks.TransientSplit.new('ts', {})", "needs an 'attack' and/or a 'sustain' chain"),
+            ("Blocks.TransientSplit.new('ts', { attack = Chain.new(), lookahead = 30 })", "lookahead must be 0..20 ms"),
         ] {
             let err = load(&format!("return Patch.new('T', {{ chain = Chain.new {{ {src} }} }})")).err().unwrap().to_string();
             assert!(err.contains(msg), "{src}: expected '{msg}', got: {err}");

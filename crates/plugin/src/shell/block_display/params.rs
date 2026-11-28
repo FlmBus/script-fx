@@ -54,6 +54,7 @@ pub(super) fn draws(kind: &BlockKind) -> bool {
             | BlockKind::AutoPan { .. }
             | BlockKind::BandSplit { .. }
             | BlockKind::Parallel { .. }
+            | BlockKind::TransientSplit { .. }
             | BlockKind::Granular { .. }
             | BlockKind::Stutter { .. }
             | BlockKind::MidSide { .. }
@@ -129,6 +130,7 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
             }
         }
         BlockKind::MidSide { .. } => "encode · mid ‖ side · decode".into(),
+        BlockKind::TransientSplit { sensitivity, length, .. } => join(&[("sensitivity ", sensitivity), ("length ", length)]),
         BlockKind::LeftRight { .. } => "left ‖ right".into(),
         _ => String::new(),
     }
@@ -218,6 +220,7 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
                 .collect::<Vec<_>>();
             routing(f, plot, &lanes, "∥", "Σ", mix.as_ref().map(|m| v(m) / 100.0));
         }
+        BlockKind::TransientSplit { sensitivity, length, attack, sustain, .. } => transient_split(f, plot, v(sensitivity), v(length), attack, sustain),
         BlockKind::MidSide { mid, side } => routing(f, plot, &[("mid".into(), mid), ("side".into(), side)], "M/S", "L/R", None),
         BlockKind::LeftRight { left, right } => routing(f, plot, &[("left".into(), left), ("right".into(), right)], "L | R", "L+R", None),
         _ => {}
@@ -1079,6 +1082,52 @@ fn routing(f: &mut Frame, plot: Plot, lanes: &[(String, &Chain)], split: &str, m
         label(f, a, Point::new(x0 - 8.0, y - 5.0), alignment::Horizontal::Right, muted());
         label(f, b, Point::new(x1 + 8.0, y - 5.0), alignment::Horizontal::Left, muted());
     }
+}
+
+/// Two hits split the way the DSP splits them (`preview::transient_share`): each column's peak,
+/// the attack share in ink and the sustain share in grey above it, on a fixed 0–500 ms axis; the
+/// chains each part runs through are named on the right.
+fn transient_split(f: &mut Frame, plot: Plot, sensitivity: f32, length: f32, attack: &Chain, sustain: &Chain) {
+    const SR: f32 = 12_000.0;
+    const SPAN_MS: f32 = 500.0;
+    let p = Plot { h: plot.h - 13.0, ..plot };
+    time_axis(f, p, SPAN_MS, 100.0, "");
+    label(f, "ms", Point::new(p.x + 4.0, p.y + 2.0), alignment::Horizontal::Left, faint());
+    // Two hits (a kick-like decay), the second softer, starting at 40 and 290 ms.
+    let n = (SPAN_MS * 0.001 * SR) as usize;
+    let signal: Vec<f32> = (0..n)
+        .map(|i| {
+            let ms = i as f32 / SR * 1000.0;
+            let hit = |start: f32, gain: f32| {
+                let t = (ms - start) * 0.001;
+                if t < 0.0 { 0.0 } else { gain * (TAU * 90.0 * t).sin() * (-t / 0.07).exp() }
+            };
+            hit(40.0, 0.9) + hit(290.0, 0.6)
+        })
+        .collect();
+    let levels: Vec<f32> = signal.iter().map(|x| x.abs()).collect();
+    let share = preview::transient_share(sensitivity, length, &levels, SR);
+    let base = p.y + p.h;
+    let cols = (p.w / 3.0).floor().max(1.0) as usize;
+    for c in 0..cols {
+        let (a, b) = (c * n / cols, ((c + 1) * n / cols).max(c * n / cols + 1));
+        let (mut peak, mut w) = (0.0f32, 0.0f32);
+        for i in a..b.min(n) {
+            if levels[i] >= peak {
+                peak = levels[i];
+                w = share[i];
+            }
+        }
+        let x = p.x + c as f32 * p.w / cols as f32;
+        let h = peak * (p.h - 4.0);
+        let t = h * w;
+        f.fill(&Path::rectangle(Point::new(x, base - h), Size::new(1.8, h - t)), ink(0.28));
+        f.fill(&Path::rectangle(Point::new(x, base - t), Size::new(1.8, t)), theme::c().frame_ink);
+    }
+    let names = |c: &Chain| if c.0.is_empty() { "passes".to_string() } else { c.0.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(" · ") };
+    let right = p.x + p.w;
+    label(f, &format!("attack → {}", names(attack)), Point::new(right, p.y + 2.0), alignment::Horizontal::Right, theme::c().frame_ink);
+    label(f, &format!("sustain → {}", names(sustain)), Point::new(right, p.y + 16.0), alignment::Horizontal::Right, muted());
 }
 
 /// A block chip in a routing view (its id, cut short to fit).

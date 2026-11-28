@@ -1,4 +1,4 @@
--- Kitchen Sink: every block in the catalogue (52), wired as one plausible chain, plus every
+-- Kitchen Sink: every block in the catalogue (53), wired as one plausible chain, plus every
 -- modulator. With the macros at their defaults it is a gentle mix-bus chain; the macros bring the
 -- wilder sections in. No surface of its own: the shell shows the macros as the default surface.
 --
@@ -38,6 +38,11 @@ local dynamics: { Block } = {
   smash,
   Blocks.OptoCompressor.new("level", { threshold = -26, ratio = 2 }),
   Blocks.Transient.new("punch", { attack = 2, sustain = 0, lookahead = 2 }),
+  -- the hits a little dirtier, the tails untouched
+  Blocks.TransientSplit.new("hits", {
+    lookahead = 2,
+    attack = Chain.new { Blocks.Drive.new("hit_drive", { amount = 3, mix = 25 }) },
+  }),
   Blocks.Rider.new("rider", { target = -18, range = 3, speed = 800 }),
 }
 

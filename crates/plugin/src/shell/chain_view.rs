@@ -49,6 +49,7 @@ const TERMINAL_WIDTH: f32 = 24.0;
 pub const NODE_PAD: (f32, f32) = (11.0, 12.0);
 const LED: f32 = 6.0;
 const GAP: f32 = 7.0;
+/// A slot label's least width ("high", "wet"); longer ones ("sustain") widen all of a card's.
 const SLOT_LABEL: f32 = 38.0;
 /// Room for a slot's trailing wire, and the slot's right padding.
 const SLOT_END: f32 = 16.0 + 8.0;
@@ -322,7 +323,9 @@ impl<'a> Cx<'a> {
             header = header.push(text(s).size(SETTINGS).font(theme::font::MONO).color(theme::c().frame_muted));
         }
 
-        let slots: Vec<_> = slots.into_iter().map(|(label, chain)| self.slot(label, chain)).collect();
+        // The labels share a width, so the lanes' first blocks line up.
+        let label_w = slots.iter().map(|(l, _)| 8.0 + measure(l, 11.0, theme::font::SANS) + 6.0).fold(SLOT_LABEL, f32::max).ceil();
+        let slots: Vec<_> = slots.into_iter().map(|(label, chain)| self.slot(label, chain, label_w)).collect();
         let inner = slots.iter().map(|(_, w)| *w).fold(header_width, f32::max);
         let width = (inner + 2.0 * CARD_PAD + 2.0).ceil();
 
@@ -360,11 +363,11 @@ impl<'a> Cx<'a> {
     }
 
     /// A slot: its label, its blocks on a wire that runs to the card's edge; with its least width.
-    fn slot(self, label: String, chain: &'a [BlockSpec]) -> (Element<'a, Event>, f32) {
+    fn slot(self, label: String, chain: &'a [BlockSpec], label_w: f32) -> (Element<'a, Event>, f32) {
         let mut r = Row::new()
             .align_y(Center)
-            .push(container(text(label).size(11).color(theme::c().frame_muted)).width(SLOT_LABEL).padding(Padding { left: 8.0, ..Padding::ZERO }));
-        let mut width = SLOT_LABEL + SLOT_END;
+            .push(container(text(label).size(11).color(theme::c().frame_muted)).width(label_w).padding(Padding { left: 8.0, ..Padding::ZERO }));
+        let mut width = label_w + SLOT_END;
         if chain.is_empty() {
             let empty = container(text(EMPTY).size(10.5).color(theme::c().frame_subtle)).padding(Padding { left: 6.0, right: 6.0, ..Padding::ZERO });
             r = r.push(wire(Fill)).push(empty).push(wire(Fill));
@@ -396,6 +399,7 @@ impl<'a> Cx<'a> {
         match kind {
             BlockKind::BandSplit { crossovers, .. } => Some(crossovers.iter().map(|r| hz(self.plain(*r))).collect::<Vec<_>>().join(" · ")),
             BlockKind::Parallel { mix: Some(m), .. } => Some(format!("mix {}", self.show(*m))),
+            BlockKind::TransientSplit { sensitivity, length, .. } => Some(format!("{} · {}", self.show(*sensitivity), self.show(*length))),
             _ => None,
         }
     }
@@ -483,6 +487,7 @@ fn slots(kind: &BlockKind) -> Option<Vec<(String, &[BlockSpec])>> {
                 .collect()
         }
         BlockKind::MidSide { mid, side } => vec![("mid".into(), s(mid)), ("side".into(), s(side))],
+        BlockKind::TransientSplit { attack, sustain, .. } => vec![("attack".into(), s(attack)), ("sustain".into(), s(sustain))],
         BlockKind::LeftRight { left, right } => vec![("left".into(), s(left)), ("right".into(), s(right))],
         BlockKind::Delay { feedback_chain, .. } if !feedback_chain.0.is_empty() => vec![("fb".into(), s(feedback_chain))],
         _ => return None,
