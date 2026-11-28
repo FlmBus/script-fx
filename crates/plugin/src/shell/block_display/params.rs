@@ -54,8 +54,6 @@ pub(super) fn draws(kind: &BlockKind) -> bool {
             | BlockKind::AutoPan { .. }
             | BlockKind::BandSplit { .. }
             | BlockKind::Parallel { .. }
-            | BlockKind::TransientSplit { .. }
-            | BlockKind::Feedback { .. }
             | BlockKind::Granular { .. }
             | BlockKind::Stutter { .. }
             | BlockKind::MidSide { .. }
@@ -222,8 +220,6 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
                 .collect::<Vec<_>>();
             routing(f, plot, &lanes, "∥", "Σ", mix.as_ref().map(|m| v(m) / 100.0));
         }
-        BlockKind::Feedback { amount, delay, chain } => feedback(f, plot, v(amount) / 100.0, v(delay), chain),
-        BlockKind::TransientSplit { sensitivity, length, attack, sustain, .. } => transient_split(f, plot, v(sensitivity), v(length), attack, sustain),
         BlockKind::MidSide { mid, side } => routing(f, plot, &[("mid".into(), mid), ("side".into(), side)], "M/S", "L/R", None),
         BlockKind::LeftRight { left, right } => routing(f, plot, &[("left".into(), left), ("right".into(), right)], "L | R", "L+R", None),
         _ => {}
@@ -265,7 +261,7 @@ pub(super) fn unit(f: &mut Frame, p: Plot, s: &str) {
     label(f, s, Point::new(p.x - 4.0, p.y - 12.0), alignment::Horizontal::Left, faint());
 }
 
-fn time_axis(f: &mut Frame, p: Plot, span: f32, step: f32, suffix: &str) {
+pub(super) fn time_axis(f: &mut Frame, p: Plot, span: f32, step: f32, suffix: &str) {
     let n = (span / step).round() as usize;
     for i in 0..=n {
         let at = i as f32 * step;
@@ -1088,15 +1084,15 @@ fn routing(f: &mut Frame, plot: Plot, lanes: &[(String, &Chain)], split: &str, m
 }
 
 /// What a loop of `ms` rings at (its repeat rate as a pitch).
-fn ring_hz(ms: f32) -> String {
+pub(super) fn ring_hz(ms: f32) -> String {
     let hz = 1000.0 / ms.max(0.01);
     if hz >= 1000.0 { format!("{:.1} kHz", hz / 1000.0) } else { format!("{hz:.0} Hz") }
 }
 
 /// The loop: in → Σ → the chain's blocks → out, and the wire from the chain's output back into
-/// Σ with what it carries (× amount, every delay). Below, the repeats of one hit at their
-/// levels (`amount`ⁿ, the chain's own gain left out), on a fixed axis of eight loops.
-fn feedback(f: &mut Frame, plot: Plot, amount: f32, delay_ms: f32, chain: &Chain) {
+/// Σ with what it carries (× amount, every delay), at the top of `plot`; returns the room left
+/// below it.
+pub(super) fn feedback_routing(f: &mut Frame, plot: Plot, amount: f32, delay_ms: f32, chain: &Chain) -> Plot {
     let wire = Stroke::default().with_color(ink(0.22)).with_width(1.2);
     let cy = plot.y + 30.0;
     let (xi, xo) = (plot.x + 6.0, plot.x + plot.w - 6.0);
@@ -1130,9 +1126,11 @@ fn feedback(f: &mut Frame, plot: Plot, amount: f32, delay_ms: f32, chain: &Chain
     f.fill(&Path::circle(Point::new(tap, cy), 2.5), theme::c().frame_ink);
     chip(f, Rectangle { x: xs - 15.0, y: cy - 11.0, width: 30.0, height: 22.0 }, "Σ");
     label(f, &format!("× {:.0} % · {}", amount * 100.0, trim_ms(delay_ms)), Point::new((xs + tap) / 2.0, low + 4.0), alignment::Horizontal::Center, theme::c().frame_ink);
+    Plot { x: plot.x + 28.0, y: low + 26.0, w: plot.w - 34.0, h: plot.y + plot.h - 13.0 - (low + 26.0) }
+}
 
-    // One hit and its repeats, over eight loops.
-    let p = Plot { x: plot.x + 28.0, y: low + 26.0, w: plot.w - 34.0, h: plot.y + plot.h - 13.0 - (low + 26.0) };
+/// One hit and its repeats (`amount`ⁿ, the chain's own gain left out), over eight loops.
+pub(super) fn feedback_repeats(f: &mut Frame, p: Plot, amount: f32, delay_ms: f32) {
     let mid = p.y + p.h / 2.0;
     f.stroke(&Path::line(Point::new(p.x, mid), Point::new(p.x + p.w, mid)), zero());
     for k in 0..=8 {
@@ -1141,7 +1139,7 @@ fn feedback(f: &mut Frame, plot: Plot, amount: f32, delay_ms: f32, chain: &Chain
     label(f, &trim_ms(delay_ms * 8.0), Point::new(p.x + p.w, p.y + p.h + 3.0), alignment::Horizontal::Right, faint());
     label(f, "0", Point::new(p.x, p.y + p.h + 3.0), alignment::Horizontal::Center, faint());
     for k in 0..8 {
-        let g = amount.powi(k as i32);
+        let g = amount.powi(k);
         if g.abs() < 0.003 {
             break;
         }
@@ -1160,10 +1158,11 @@ fn trim_ms(ms: f32) -> String {
 /// Two hits split the way the DSP splits them (`preview::transient_share`): each column's peak,
 /// the attack share in ink and the sustain share in grey above it, on a fixed 0–500 ms axis; the
 /// chains each part runs through are named on the right.
-fn transient_split(f: &mut Frame, plot: Plot, sensitivity: f32, length: f32, attack: &Chain, sustain: &Chain) {
+pub(super) fn transient_split(f: &mut Frame, plot: Plot, sensitivity: f32, length: f32, attack: &Chain, sustain: &Chain) {
     const SR: f32 = 12_000.0;
     const SPAN_MS: f32 = 500.0;
-    let p = Plot { h: plot.h - 13.0, ..plot };
+    split_legend(f, inner(plot), attack, sustain);
+    let p = Plot { y: plot.y + LEGEND_H, h: plot.h - 13.0 - LEGEND_H, ..plot };
     time_axis(f, p, SPAN_MS, 100.0, "");
     label(f, "ms", Point::new(p.x + 4.0, p.y + 2.0), alignment::Horizontal::Left, faint());
     // Two hits (a kick-like decay), the second softer, starting at 40 and 290 ms.
@@ -1197,6 +1196,13 @@ fn transient_split(f: &mut Frame, plot: Plot, sensitivity: f32, length: f32, att
         f.fill(&Path::rectangle(Point::new(x, base - h), Size::new(1.8, h - t)), ink(0.28));
         f.fill(&Path::rectangle(Point::new(x, base - t), Size::new(1.8, t)), theme::c().frame_ink);
     }
+}
+
+/// The room [`split_legend`] takes at the top.
+pub(super) const LEGEND_H: f32 = 28.0;
+
+/// Where the two parts go, top right.
+pub(super) fn split_legend(f: &mut Frame, p: Plot, attack: &Chain, sustain: &Chain) {
     let names = |c: &Chain| if c.0.is_empty() { "passes".to_string() } else { c.0.iter().map(|b| b.id.as_str()).collect::<Vec<_>>().join(" · ") };
     let right = p.x + p.w;
     label(f, &format!("attack → {}", names(attack)), Point::new(right, p.y + 2.0), alignment::Horizontal::Right, theme::c().frame_ink);
@@ -1223,7 +1229,7 @@ fn chip(f: &mut Frame, r: Rectangle, s: &str) {
 
 // ---- small helpers -----------------------------------------------------------------------------
 
-fn ink(a: f32) -> Color {
+pub(super) fn ink(a: f32) -> Color {
     theme::alpha(theme::c().frame_ink, a)
 }
 

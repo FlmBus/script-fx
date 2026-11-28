@@ -769,3 +769,33 @@ fn meters_in_a_detector_chain_come_after_the_block() {
     assert!((key - (-18.0 + 60.0) / 60.0).abs() < 0.02, "the key's meter hears the key: {key}");
 }
 
+
+// ---- taps (the open block's live data) --------------------------------------------------------
+
+#[test]
+fn the_open_blocks_tap_records_its_input_and_output() {
+    let p = load("Blocks.Gain.new('g', { db = -6 }), Blocks.TransientSplit.new('ts', { attack = Chain.new() })", "");
+    let mut g = Graph::build(&p, SR, &p.default_param_values());
+    let taps = dsp::Taps::new();
+    g.set_taps(taps.clone());
+    let mut out = patch::TapData::default();
+    // Nothing open: nothing records.
+    g.process_all(&[0.0; MACRO_SLOTS], &mut sine(1000.0, -6.0, 0.1));
+    taps.read(100, 100, &mut out);
+    assert!(out.buckets.is_empty() && out.pairs.is_empty());
+    // The gain's modal: 100 ms = 20 buckets of its input (−6 dB) and output (−12 dB).
+    taps.subscribe(Some("g"));
+    g.process_all(&[0.0; MACRO_SLOTS], &mut sine(1000.0, -6.0, 0.1));
+    taps.read(100, 4000, &mut out);
+    assert_eq!(out.buckets.len(), 20);
+    let b = out.buckets[10];
+    assert!((b.in_peak - 0.501).abs() < 0.01 && (b.out_peak - 0.251).abs() < 0.01, "{b:?}");
+    assert!((b.in_hi - 0.501).abs() < 0.01 && (b.in_lo + 0.501).abs() < 0.01 && b.in_mean.abs() < 0.03, "{b:?}");
+    assert!((790..=810).contains(&out.pairs.len()), "{}", out.pairs.len());
+    // The split's modal: the attack part's peak rides along as `extra`.
+    taps.subscribe(Some("ts"));
+    g.process_all(&[0.0; MACRO_SLOTS], &mut hits(0.5));
+    taps.read(100, 0, &mut out);
+    let most = out.buckets.iter().fold(0.0f32, |m, b| m.max(b.extra));
+    assert!(most > 0.1, "{most}");
+}

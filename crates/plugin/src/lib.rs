@@ -187,6 +187,8 @@ pub struct Shared {
     pub capture: Mutex<CaptureBuf>,
     /// The chat and its LLM worker. The audio thread never touches it.
     pub assistant: Mutex<assistant::Assistant>,
+    /// The open block modal's live data; every graph records into these (they outlive rebuilds).
+    pub taps: Arc<dsp::Taps>,
 }
 
 impl Shared {
@@ -271,7 +273,8 @@ impl Shared {
     /// Compiles the patch's chain and hands it to the audio thread. Non-audio threads only.
     /// `Patch::empty()` = no patch (passthrough).
     pub fn publish(&self, patch: &Patch, free: &[f32]) {
-        let graph = Box::new(Graph::build(patch, self.sample_rate.load(Ordering::Relaxed), free));
+        let mut graph = Box::new(Graph::build(patch, self.sample_rate.load(Ordering::Relaxed), free));
+        graph.set_taps(self.taps.clone());
         let mut live = self.live.lock().unwrap();
         // The editor reads the new graph's outputs from now on, but it only plays from the next
         // audio buffer: start them at the current values, so scopes and meters don't dip to 0.
@@ -510,6 +513,7 @@ impl Default for ScriptFx {
                 listen_progress: std::sync::atomic::AtomicUsize::new(0),
                 capture: Mutex::new(CaptureBuf { input: Vec::new(), output: Vec::new(), len: 0, target: 0 }),
                 assistant: Mutex::default(),
+                taps: dsp::Taps::new(),
             }),
             graph: None,
             graph_rx,
@@ -599,7 +603,8 @@ impl Plugin for ScriptFx {
         match Patch::load(patches_root().join(&name)) {
             Ok(mut p) => {
                 self.params.apply_mod_settings(&mut p);
-                let graph = Box::new(Graph::build(&p, sr, &self.params.free_values(&p)));
+                let mut graph = Box::new(Graph::build(&p, sr, &self.params.free_values(&p)));
+                graph.set_taps(self.shared.taps.clone());
                 // Oversampled blocks delay the signal; the host compensates.
                 context.set_latency_samples(graph.latency() as u32);
                 *self.shared.live.lock().unwrap() = Some(Live {

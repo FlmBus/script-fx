@@ -147,7 +147,8 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    [`research/mockups/block-displays.html`](research/mockups/block-displays.html), in the order of
    [`research/block-displays.md`](research/block-displays.md) (steps 1 and 2 done: the `dsp::preview`
    ones restyled, every block drawable from its knobs has a display; next live data through
-   subscribed taps: Gain, Width, DC block still show a card). Band split and MonoBass have a `slope`
+   subscribed taps; built 2026-11-28 for Gain, Width, DC block, TransientSplit, Feedback and the
+   detector level behind the compressors' GR; next Tremolo, Stutter, the EQ analyser, LFO phases). Band split and MonoBass have a `slope`
    (24/48 dB/oct, LR4/LR8); Haas takes negative delays (delays the other channel); knob groups as pages and choices
    (same doc, §3). Walking the chain takes rapid clicks on ‹ › and repeated ← → (2026-11-28): a
    step during a pan retargets it from where the camera and the sliding content are. Not yet checked:

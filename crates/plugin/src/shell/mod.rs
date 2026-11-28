@@ -425,6 +425,14 @@ impl Shell {
                 }
                 self.dock.tick(&self.session.values.modulators, &self.session.values.modulator_phases);
                 self.modal_tick();
+                // The open block's tap records; the others don't (`dsp::taps`).
+                let open = self.chain.open_block().filter(|_| self.session.current.is_some());
+                shared.taps.subscribe(open);
+                if open.is_some() {
+                    shared.taps.read(dsp::taps::BUCKETS, dsp::taps::PAIRS, &mut self.session.values.tap);
+                } else {
+                    self.session.values.tap = patch::TapData::default();
+                }
                 let patch_name = self.session.current.as_ref().map(|c| c.folder.clone());
                 if let Some(result) = self.listen.poll(&shared, self.track.as_deref(), patch_name.as_deref()) {
                     shared.assistant.lock().unwrap().capture_done(result);

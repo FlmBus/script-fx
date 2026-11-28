@@ -12,8 +12,11 @@
 //! - **Level** (meter): the level of the last seconds, from the block's meter.
 //! - **From the knobs** (`params`): every other block that can be drawn from its settings alone
 //!   (filters, distortion, space, stereo, the modulation blocks at LFO phase 0, containers).
-//! - The rest (Gain, Width, DC block) say what they do until their live
-//!   displays come (`docs/research/block-displays.md` §1, step 3).
+//! - **Live** (`live`): from the open block's tap, the audio itself: Gain (waveform), Width
+//!   (vectorscope), DC block, Transient split, Feedback. The compressors' and the limiter's
+//!   gain-reduction history also shows the level their detector hears (through a detector chain,
+//!   the key).
+//! - The rest (containers without a picture, Reverb, Shimmer) say what they do.
 //!
 //! The curves come from `dsp::preview`, i.e. the DSP's own formulas. A caption at the top left says
 //! the main settings.
@@ -26,6 +29,7 @@ use dsp::preview;
 use patch::chain::{BlockKind, ParamRef};
 use patch::{BlockSpec, Patch, Values};
 
+mod live;
 mod params;
 
 use super::{chain_view, theme};
@@ -57,6 +61,7 @@ enum Picture {
     Taps,
     Level,
     Params,
+    Live,
 }
 
 impl Picture {
@@ -71,6 +76,7 @@ impl Picture {
             }
             BlockKind::Delay { .. } => Self::Taps,
             BlockKind::Meter => Self::Level,
+            k if live::draws(k) => Self::Live,
             k if params::draws(k) => Self::Params,
             _ => return None,
         })
@@ -132,7 +138,7 @@ impl Display<'_> {
                 };
                 format!("{step} · feedback {}{}", self.show(feedback), if *pingpong { " · ping-pong" } else { "" })
             }
-            k => params::caption(k, &|r| self.value(r), &|r| self.show(r)),
+            k => live::caption(k, &|r| self.show(r), &self.values.tap).unwrap_or_else(|| params::caption(k, &|r| self.value(r), &|r| self.show(r))),
         }
     }
 }
@@ -174,7 +180,10 @@ impl<M> canvas::Program<M> for Display<'_> {
             Picture::Dynamics => {
                 let gr = self.meter().map(|m| m.clamp(0.0, 1.0) * GR_RANGE);
                 let past = history.push(gr.unwrap_or(0.0));
-                dynamics(&mut f, plot, &self.block.kind, &v, gr.map(|g| (g, past)));
+                // What the detector hears: the key through a detector chain, else the input.
+                let keyed = self.block.kind.detector_chain().is_some_and(|c| !c.0.is_empty());
+                let heard: Vec<f32> = self.values.tap.buckets.iter().map(|b| if keyed { b.extra } else { b.in_peak }).collect();
+                dynamics(&mut f, plot, &self.block.kind, &v, gr.map(|g| (g, past)), (&heard, self.values.tap.bucket_ms));
             }
             Picture::Taps => taps(&mut f, plot, &self.block.kind, &v, tempo),
             Picture::Level => {
@@ -183,6 +192,7 @@ impl<M> canvas::Program<M> for Display<'_> {
                 level_history(&mut f, Plot { x: 16.0, y: 30.0, w: bounds.width - 32.0, h: bounds.height - 46.0 }, level, &past);
             }
             Picture::Params => params::draw(&mut f, plot, &self.block.kind, &v, tempo),
+            Picture::Live => live::draw(&mut f, plot, &self.block.kind, &v, &self.values.tap),
         }
         caption(&mut f, &self.caption());
         vec![f.into_geometry()]
@@ -286,7 +296,9 @@ const GR_RANGE: f32 = 24.0;
 
 /// Input level → output level (−60…0 dB) in a square on the left, a ball where the block works now;
 /// on the right, the gain reduction of the last seconds hanging from the top (0…24 dB).
-fn dynamics(f: &mut Frame, plot: Plot, kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, live: Option<(f32, Vec<f32>)>) {
+/// `heard`: the detector's input level per tap bucket (peaks, oldest first) and the buckets' length
+/// in ms: drawn behind the gain reduction, from the bottom (−60 dBFS) up.
+fn dynamics(f: &mut Frame, plot: Plot, kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, live: Option<(f32, Vec<f32>)>, heard: (&[f32], f32)) {
     const FLOOR: f32 = -60.0;
     const N: usize = 160;
     let a = params::inner(plot);
@@ -336,6 +348,28 @@ fn dynamics(f: &mut Frame, plot: Plot, kind: &BlockKind, v: &dyn Fn(&ParamRef) -
         params::ytick(f, panel, 1.0 - db / GR_RANGE, &if db == 0.0 { "0".to_string() } else { format!("-{db}") });
     }
     params::unit(f, panel, "GR dB");
+    // The level the detector hears over the same 2.4 s, grey from the bottom.
+    let (levels, bucket_ms) = heard;
+    let span = (2400.0 / bucket_ms.max(0.1)) as usize;
+    let shown = &levels[levels.len().saturating_sub(span)..];
+    if shown.iter().any(|l| *l > 1e-4) {
+        let n = ((x1 - x0) / 2.0).floor().max(1.0) as usize;
+        let ly = |peak: f32| sq.y + sq.h * (1.0 - ((20.0 * peak.max(1e-9).log10() - FLOOR) / -FLOOR).clamp(0.0, 1.0));
+        let bars = Path::new(|p| {
+            for c in 0..n {
+                let (old, new) = (span * (n - c) / n, span * (n - c - 1) / n);
+                let (a, b) = (levels.len().saturating_sub(old), levels.len().saturating_sub(new));
+                if a == b {
+                    continue;
+                }
+                let peak = levels[a..b].iter().fold(0.0f32, |m, l| m.max(*l));
+                let x = x0 + c as f32 * (x1 - x0) / n as f32;
+                let top = ly(peak);
+                p.rectangle(Point::new(x, top), Size::new(1.4, sq.y + sq.h - top));
+            }
+        });
+        f.fill(&bars, theme::alpha(theme::c().frame_ink, 0.1));
+    }
     // ~2.4 s of history (`HISTORY` frames).
     params::xtick(f, panel, 1.0 - 2.0 / 2.4, "-2 s");
     params::xtick(f, panel, 1.0 - 1.0 / 2.4, "-1 s");

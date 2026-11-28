@@ -511,6 +511,36 @@ pub struct Values {
     pub time: f32,
     /// The host's tempo, BPM (0 until it's known).
     pub tempo: f32,
+    /// The open block's live data (`dsp::Taps`; empty without an open block modal).
+    pub tap: TapData,
+}
+
+/// What a block's tap recorded lately: its input and output in buckets of `bucket_ms`, and its
+/// output as L/R pairs (thinned), both oldest first.
+#[derive(Debug, Clone, Default)]
+pub struct TapData {
+    pub buckets: Vec<TapBucket>,
+    pub pairs: Vec<[f32; 2]>,
+    pub bucket_ms: f32,
+    /// How many buckets have been written in all (changes = something new to draw).
+    pub written: usize,
+}
+
+/// One bucket of a block's tap. The waveform fields are of the mid signal ((L + R) / 2), the
+/// peaks of both channels.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TapBucket {
+    pub in_lo: f32,
+    pub in_hi: f32,
+    pub out_lo: f32,
+    pub out_hi: f32,
+    pub in_peak: f32,
+    pub out_peak: f32,
+    /// The input's mean (its DC offset).
+    pub in_mean: f32,
+    /// What the block itself adds (peak): a transient split's attack part, the key a detector
+    /// chain makes, a feedback loop's return.
+    pub extra: f32,
 }
 
 impl Values {

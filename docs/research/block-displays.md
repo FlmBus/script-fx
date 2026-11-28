@@ -32,6 +32,14 @@ high and as wide as the knob column leaves: 8 knobs → 300 px, 3 → 370, none 
 3. **`live`**: displays that need data from the audio thread (§2): the waveform (Gain, Tremolo,
    Stutter), the analyser behind the EQs (optional in the mockup, comes here), the vectorscope
    (Width), LFO phases (Chorus, Flanger, Phaser, AutoPan), lane levels in containers.
+   **Started 2026-11-28** (`dsp/src/taps.rs`, `shell/block_display/live.rs`): the taps (§2) and
+   Gain (2 s waveform: output bars, input outline, full scale dashed), Width (vectorscope of the
+   output, scaled to its loudest point, with the correlation), DC block (input and output bands,
+   the input's offset), TransientSplit (the hits as they come, the attack part in ink; the
+   knob picture without signal), Feedback (the routing, and below it output over input; the
+   repeats without signal), and the compressors' and the limiter's GR history now shows the level
+   the detector hears behind it (the key, through a `detector_chain`). Not yet: Tremolo, Stutter,
+   the EQ analyser, the LFO phases, lane levels.
 
 **Axes (2026-11-23):** every display has labelled axes that never move; knobs change only the
 content (delay 0–4 s, reverbs 0–10 s, LFOs 0–2 s, Haas 0–40 ms, frequency always 20 Hz–20 kHz).
@@ -63,6 +71,14 @@ Listen's capture through a mutex the audio thread only `try_lock`s.
   allocated at activation for the worst case; a tap accumulates samples however the host slices them.
 - **Rebuilds:** every route edit rebuilds the graph (`Graph::adopt`); taps survive it like meters do.
 - **Oversampled blocks** run at 2–8× the rate; their tap sits at the normal rate.
+- **Built (2026-11-28):** one `Taps` per plugin instance (`Shared::taps`, handed to every graph),
+  since only one modal is open at a time. The UI subscribes the open block by id (a hash); every
+  block's node is wrapped in a `Tapped` node that compares the key once per call. A subscribed
+  block records min/max of the mid signal, both channels' peaks and the mean of its input and
+  output per 5 ms bucket (512 kept), and its output as L/R pairs at 8 kHz (2048 kept), into rings
+  of atomics. A block can add one value of its own per bucket (`extra`: a split's attack part, a
+  detector chain's key, a loop's return). Buckets close between calls and carry the excess, so they
+  last 5 ms on average at any rate or block size. The UI reads only what came after it subscribed.
 
 ## 3. Knob groups and choices
 

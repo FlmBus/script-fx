@@ -16,6 +16,11 @@ fn process_is_allocation_free() {
     for dir in dirs.iter().flat_map(|d| patch::discover(d)) {
         let p = Patch::load(&dir).unwrap();
         let mut g = Graph::build(&p, 48_000.0, &p.default_param_values());
+        // Every block's tap recording in turn (what an open block modal does).
+        let taps = dsp::Taps::new();
+        g.set_taps(taps.clone());
+        let mut ids = Vec::new();
+        patch::chain::walk(&p.chain, &mut |b| ids.push(b.id.clone()));
         let mut frames: Vec<Frame> = (0..4800).map(|i| [((i as f32) * 0.05).sin() * 0.5; 2]).collect();
         let mut macros = [0.3; MACRO_SLOTS];
         assert_no_alloc(|| {
@@ -24,6 +29,10 @@ fn process_is_allocation_free() {
                 g.process_all(&macros, &mut frames);
             }
         });
+        for id in &ids {
+            taps.subscribe(Some(id));
+            assert_no_alloc(|| g.process_all(&macros, &mut frames[..480]));
+        }
     }
 
     // Also verify allocation-free execution with all 5 modulators and active param + macro assignments.

@@ -136,6 +136,10 @@ pub fn fingerprint(values: &patch::Values, surface_rasters: usize, extra: &[f32]
         mix(v.to_bits());
     }
     mix(surface_rasters as u32);
+    // A live display moves when its tap brings something new (silence scrolls by unseen).
+    if values.tap.buckets.last().is_some_and(|b| b.in_peak.max(b.out_peak) > 1e-5) {
+        mix(values.tap.written as u32);
+    }
     h
 }
 

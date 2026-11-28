@@ -18,6 +18,8 @@ mod linear;
 pub mod modulators;
 mod oversample;
 pub mod preview;
+pub mod taps;
+pub use taps::Taps;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,6 +84,9 @@ pub(crate) struct Ctx<'a> {
     /// Host position in beats (quarter notes) at the first frame of this call;
     /// `None` when the host isn't playing (or doesn't say).
     pub(crate) beat: Option<f64>,
+    /// The open block's tap, and its key (read once per call).
+    pub(crate) taps: &'a Taps,
+    pub(crate) tap: u64,
 }
 
 /// A smoothed block setting: a param's value, or a fixed one the DSP sets itself.
@@ -344,6 +349,8 @@ struct TransientSplit {
     bufs: [Vec<Frame>; 2],
     align: Vec<Delay>,
     latency: usize,
+    /// The attack part's peak since the tap last asked.
+    extra: f32,
 }
 
 /// The transient share (0..1) of a signal, sample by sample: a fast and a slow envelope, as in
@@ -409,6 +416,8 @@ struct Feedback {
     /// The chain's output, per channel.
     lines: [fx::Line; 2],
     buf: Vec<Frame>,
+    /// The loop's return (peak, after `amount`) since the tap last asked.
+    extra: f32,
 }
 
 /// Longest `Feedback` loop, ms.
@@ -421,6 +430,12 @@ fn soft_limit(x: f32) -> f32 {
     if a <= 1.0 { x } else { x.signum() * (2.0 - 1.0 / a) }
 }
 
+/// A block with its tap: records the block's input and output while the UI listens to it.
+struct Tapped {
+    rec: taps::Recorder,
+    node: Node,
+}
+
 /// A dynamics block whose detector listens through a chain (`detector_chain`): the chain runs on
 /// a copy of the input, and the audio waits for it (the chain's latency), so the key and the
 /// audio stay aligned.
@@ -431,6 +446,8 @@ struct Keyed {
     /// The audio, delayed by the key chain's latency.
     align: Delay,
     key_latency: usize,
+    /// The key's peak since the tap last asked.
+    extra: f32,
 }
 
 impl Keyed {
@@ -438,6 +455,7 @@ impl Keyed {
         let n = frames.len();
         self.buf[..n].copy_from_slice(frames);
         process_nodes(&mut self.key, &mut self.buf[..n], ctx);
+        self.extra = self.buf[..n].iter().fold(self.extra, |p, f| p.max(f[0].abs()).max(f[1].abs()));
         self.align.process(frames);
         self.fx.process_keyed(frames, &self.buf[..n], ctx);
     }
@@ -511,6 +529,7 @@ pub(crate) enum Node {
     TransientSplit(Box<TransientSplit>),
     Feedback(Box<Feedback>),
     Keyed(Box<Keyed>),
+    Tapped(Box<Tapped>),
     Oversampled(Box<Oversampled>),
     /// Blocks from `fx` (distortion, filters, modulation, space, pitch, rhythm, dynamics).
     Fx(Box<dyn fx::Fx>),
@@ -545,14 +564,15 @@ pub(crate) fn build_nodes(chain: &[BlockSpec], params: &[ParamSpec], sr: f32, ma
     while i < chain.len() {
         let f = factors[i];
         let end = i + factors[i..].iter().take_while(|&&x| x == f).count();
+        let tapped = |b: &BlockSpec, node: Node| Node::Tapped(Box::new(Tapped { rec: taps::Recorder::new(&b.id), node }));
         if f == 1 {
             for b in &chain[i..end] {
-                nodes.push(build_kind(&b.kind, params, sr, max_frames, meter));
+                nodes.push(tapped(b, build_kind(&b.kind, params, sr, max_frames, meter)));
             }
         } else {
             let inner: Vec<Node> = chain[i..end]
                 .iter()
-                .map(|b| build_kind(&b.kind, params, sr * f as f32, max_frames * f, meter))
+                .map(|b| tapped(b, build_kind(&b.kind, params, sr * f as f32, max_frames * f, meter)))
                 .collect();
             let os = Oversampler::new(f, max_frames, chain_latency(&inner));
             nodes.push(Node::Oversampled(Box::new(Oversampled { os, inner })));
@@ -623,7 +643,7 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
             Some(c) => {
                 let key = build_nodes(&c.0, params, sr, max_frames, meter);
                 let key_latency = chain_latency(&key);
-                Node::Keyed(Box::new(Keyed { fx: f, key, buf: frame_buf(max_frames), align: Delay::new(key_latency), key_latency }))
+                Node::Keyed(Box::new(Keyed { fx: f, key, buf: frame_buf(max_frames), align: Delay::new(key_latency), key_latency, extra: 0.0 }))
             }
             None => Node::Fx(f),
         };
@@ -696,6 +716,7 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
                 bufs: [frame_buf(max_frames), frame_buf(max_frames)],
                 align,
                 latency: ahead + chain_latency,
+                extra: 0.0,
             }))
         }
         BlockKind::Feedback { amount, delay, chain } => {
@@ -708,6 +729,7 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
                 chain,
                 lines: [fx::Line::new(max), fx::Line::new(max)],
                 buf: frame_buf(max_frames),
+                extra: 0.0,
             }))
         }
         BlockKind::BandSplit { crossovers, slope, bands, phase: Phase::Linear } => {
@@ -767,6 +789,17 @@ pub(crate) fn process_nodes(nodes: &mut [Node], frames: &mut [Frame], ctx: &Ctx)
 }
 
 impl Node {
+    /// What the block adds to its tap since the last call (a peak): a transient split's attack
+    /// part, the key of a detector chain, a feedback loop's return. 0 for the rest.
+    fn take_extra(&mut self) -> f32 {
+        match self {
+            Node::TransientSplit(s) => std::mem::take(&mut s.extra),
+            Node::Keyed(k) => std::mem::take(&mut k.extra),
+            Node::Feedback(f) => std::mem::take(&mut f.extra),
+            _ => 0.0,
+        }
+    }
+
     /// Latency in samples at the rate this node runs at.
     fn latency(&self) -> usize {
         match self {
@@ -779,6 +812,7 @@ impl Node {
             Node::TransientSplit(s) => s.latency,
             Node::Feedback(f) => f.chain_latency,
             Node::Keyed(k) => k.key_latency + k.fx.latency(),
+            Node::Tapped(t) => t.node.latency(),
             Node::Fx(f) => f.latency(),
             _ => 0,
         }
@@ -862,6 +896,16 @@ impl Node {
             Node::TransientSplit(s) => s.process(frames, ctx),
             Node::Feedback(f) => f.process(frames, ctx),
             Node::Keyed(k) => k.process(frames, ctx),
+            Node::Tapped(t) => {
+                if t.rec.on(ctx.tap) {
+                    t.rec.input(frames);
+                    t.node.process(frames, ctx);
+                    let extra = t.node.take_extra();
+                    t.rec.output(frames, extra, sr, ctx.taps);
+                } else {
+                    t.node.process(frames, ctx);
+                }
+            }
             Node::Fx(f) => f.process(frames, ctx),
             Node::Oversampled(o) => {
                 let inner = Ctx { sr: sr * o.os.factor() as f32, ..*ctx };
@@ -985,6 +1029,7 @@ impl TransientSplit {
                 [self.lines[0].at(self.ahead), self.lines[1].at(self.ahead)]
             };
             t_buf[i] = [d[0] * w, d[1] * w];
+            self.extra = self.extra.max(t_buf[i][0].abs()).max(t_buf[i][1].abs());
             s_buf[i] = [d[0] - t_buf[i][0], d[1] - t_buf[i][1]];
         }
         for ((chain, buf), d) in self.chains.iter_mut().zip(self.bufs.iter_mut()).zip(&mut self.align) {
@@ -1019,7 +1064,9 @@ impl Feedback {
                 // Output `i` of this piece reads the one `d` before it: `d − 1 − i` back from the
                 // newest made so far (≥ 0, the piece is no longer than `d`).
                 let ago = d - 1.0 - i as f32;
-                *b = [x[0] + soft_limit(a * self.lines[0].tap(ago)), x[1] + soft_limit(a * self.lines[1].tap(ago))];
+                let back = [soft_limit(a * self.lines[0].tap(ago)), soft_limit(a * self.lines[1].tap(ago))];
+                self.extra = self.extra.max(back[0].abs()).max(back[1].abs());
+                *b = [x[0] + back[0], x[1] + back[1]];
             }
             process_nodes(&mut self.chain, &mut self.buf[..len], &sub);
             for (y, out) in self.buf[..len].iter().zip(&mut frames[start..start + len]) {
@@ -1164,6 +1211,8 @@ impl Rider {
 /// A compiled chain. Build off the audio thread, then move it to the audio thread.
 pub struct Graph {
     nodes: Vec<Node>,
+    /// The open block's live data (shared with the UI, see [`taps`]).
+    taps: Arc<Taps>,
     /// The DSP structure (chain, params, sample rate): graphs with the same key can hand their
     /// running state over ([`Graph::adopt`]).
     chain_key: u64,
@@ -1330,7 +1379,13 @@ impl Graph {
             values: vec![0.0; patch.params.len()],
             sr: sample_rate,
             k: 1.0 - coef(SETTING_SMOOTHING_MS, sub_rate),
+            taps: Taps::new(),
         }
+    }
+
+    /// Records into these taps (the plugin's, which outlive graph rebuilds) from now on.
+    pub fn set_taps(&mut self, taps: Arc<Taps>) {
+        self.taps = taps;
     }
 
     /// Takes over the running state of `old`, the graph this one replaces, when both have the
@@ -1478,7 +1533,16 @@ impl Graph {
             self.values[i] = spec.plain(norm);
         }
 
-        let ctx = Ctx { values: &self.values, sr: self.sr, k: self.k, meters: &self.meters, tempo: self.tempo, beat: self.beat };
+        let ctx = Ctx {
+            values: &self.values,
+            sr: self.sr,
+            k: self.k,
+            meters: &self.meters,
+            tempo: self.tempo,
+            beat: self.beat,
+            taps: &self.taps,
+            tap: self.taps.subscribed(),
+        };
         process_nodes(&mut self.nodes, frames, &ctx);
         if let Some(b) = &mut self.beat {
             *b += n as f64 * self.tempo as f64 / 60.0 / self.sr as f64;
