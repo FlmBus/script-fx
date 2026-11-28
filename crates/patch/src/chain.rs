@@ -256,6 +256,11 @@ pub enum BlockKind {
         #[serde(default)]
         channel: Side,
     },
+    /// A short delay of both channels (`time` 0..50 ms), interpolated, no feedback, no mix. With a
+    /// modulator on `time`: vibrato, chorus, flanger, doppler; fixed: time alignment.
+    DelayLine {
+        time: ParamRef,
+    },
     /// Polarity inversion.
     Invert {
         #[serde(default)]

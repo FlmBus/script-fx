@@ -44,6 +44,7 @@ pub(super) fn draws(kind: &BlockKind) -> bool {
             | BlockKind::PitchShift { .. }
             | BlockKind::Pan { .. }
             | BlockKind::Haas { .. }
+            | BlockKind::DelayLine { .. }
             | BlockKind::MonoBass { .. }
             | BlockKind::Invert { .. }
             | BlockKind::Chorus { .. }
@@ -101,6 +102,7 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
             let d = haas_signed(v(delay), *channel);
             format!("{} later by {:.1} ms", if d < 0.0 { "left" } else { "right" }, d.abs())
         }
+        BlockKind::DelayLine { time } => format!("both channels later by {}", show(time)),
         BlockKind::MonoBass { freq, slope } => format!("mono below {} · {} dB/oct", show(freq), v(slope).round()),
         BlockKind::Invert { channels } => match channels {
             Channels::Both => "both channels inverted".into(),
@@ -190,6 +192,7 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
         }
         BlockKind::Pan { pan } => pan_view(f, plot, v(pan) / 100.0),
         BlockKind::Haas { delay, channel } => haas(f, plot, haas_signed(v(delay), *channel)),
+        BlockKind::DelayLine { time } => delay_line(f, plot, v(time)),
         BlockKind::MonoBass { freq, slope } => mono_bass(f, plot, v(freq), v(slope)),
         BlockKind::Invert { channels } => invert(f, plot, *channels),
         BlockKind::Chorus { rate, sync, depth, .. } => chorus(f, plot, hz(rate, sync), v(depth) / 100.0),
@@ -860,6 +863,28 @@ fn haas(f: &mut Frame, plot: Plot, delay: f32) {
     }
     let my = (mids[0] + mids[1]) / 2.0;
     f.stroke(&Path::line(Point::new(x(0.0), my), Point::new(x(d), my)), curve().with_width(1.2));
+}
+
+/// A hit going in (grey) and coming out `delay` ms later (ink), on a fixed 0–50 ms axis.
+fn delay_line(f: &mut Frame, plot: Plot, delay: f32) {
+    let p = inner(plot);
+    time_axis(f, p, 50.0, 10.0, "");
+    label(f, "ms", Point::new(p.x + p.w, p.y + p.h - 11.0), alignment::Horizontal::Right, faint());
+    let x = |ms: f32| p.px((ms / 50.0).clamp(0.0, 1.0));
+    let m = p.y + p.h * 0.55;
+    let amp = p.h * 0.38;
+    f.stroke(&Path::line(Point::new(p.x, m), Point::new(p.x + p.w, m)), zero());
+    let hit = |off: f32| {
+        Path::new(move |b| polyline(b, (0..=300).filter_map(move |k| {
+            let ms = k as f32 / 300.0 * 24.0;
+            (off + ms <= 50.0).then(|| Point::new(x(off + ms), m - (ms * TAU / 2.2).sin() * (-ms / 4.8).exp() * amp))
+        })))
+    };
+    f.stroke(&hit(0.0), Stroke::default().with_color(muted()).with_width(1.3));
+    f.stroke(&hit(delay), curve().with_width(1.8));
+    let y = p.y + 8.0;
+    f.stroke(&Path::line(Point::new(x(0.0), y), Point::new(x(delay), y)), curve().with_width(1.2));
+    f.stroke(&Path::line(Point::new(x(delay), y - 4.0), Point::new(x(delay), y + 4.0)), curve().with_width(1.2));
 }
 
 /// What happens to the side signal (ink, a Linkwitz-Riley high pass of the set slope) while the mid

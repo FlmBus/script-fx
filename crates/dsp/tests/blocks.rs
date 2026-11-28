@@ -582,3 +582,43 @@ fn linear_phase_band_split_reconstructs_exactly() {
     assert!(gain_through(muted, 800.0) < -20.0);
     assert!(gain_through(muted, 50.0).abs() < 0.5 && gain_through(muted, 12000.0).abs() < 0.5);
 }
+
+// ---------------------------------------------------------------- elementary layer
+
+#[test]
+fn delay_line_delays_both_channels_exactly() {
+    // 1 ms = 48 samples at 48 kHz: whole samples come out untouched, just later.
+    let x: Vec<Frame> = (0..2000).map(|i| [((i * 7) % 13) as f32 / 13.0 - 0.5, ((i * 5) % 11) as f32 / 11.0 - 0.5]).collect();
+    let y = through("Blocks.DelayLine.new('d', { time = 1 })", x.clone());
+    assert!(y[..48].iter().all(|f| f[0] == 0.0 && f[1] == 0.0));
+    assert!(y[48..].iter().zip(&x).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
+    // 0 ms: transparent.
+    let y = through("Blocks.DelayLine.new('d')", x.clone());
+    assert!(y.iter().zip(&x).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6));
+}
+
+#[test]
+fn delay_line_interpolates_without_dulling() {
+    // 1.5 samples: a cubic tap keeps a 10 kHz sine within a dB (linear would lose 2 dB).
+    let x = sine(10_000.0, -6.0, 0.2);
+    let y = through("Blocks.DelayLine.new('d', { time = 0.03125 })", x.clone());
+    let loss = tone_db(&x[480..], 10_000.0, 0) - tone_db(&y[480..], 10_000.0, 0);
+    assert!(loss.abs() < 1.0, "{loss}");
+}
+
+#[test]
+fn delay_line_with_a_moving_time_bends_the_pitch() {
+    // A time that rises steadily = a falling pitch (doppler): 1 ms more every 100 ms → −1 %.
+    let p = load("Blocks.DelayLine.new('d', { time = 0 })", "");
+    let mut g = Graph::build(&p, SR, &p.default_param_values());
+    let x = sine(1000.0, -6.0, 0.5);
+    let mut y = Vec::new();
+    for (k, chunk) in x.chunks(32).enumerate() {
+        g.free_values()[0].store((k as f32 * 32.0 / SR * 10.0).min(50.0), Ordering::Relaxed);
+        let mut c = chunk.to_vec();
+        g.process(&[0.0; MACRO_SLOTS], &mut c);
+        y.extend(c);
+    }
+    let t = &y[4800..19_200];
+    assert!(tone_db(t, 990.0, 0) > tone_db(t, 1000.0, 0) + 10.0, "{} vs {}", tone_db(t, 990.0, 0), tone_db(t, 1000.0, 0));
+}

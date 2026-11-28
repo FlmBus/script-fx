@@ -1,4 +1,4 @@
--- Kitchen Sink: every block in the catalogue (51), wired as one plausible chain, plus every
+-- Kitchen Sink: every block in the catalogue (52), wired as one plausible chain, plus every
 -- modulator. With the macros at their defaults it is a gentle mix-bus chain; the macros bring the
 -- wilder sections in. No surface of its own: the shell shows the macros as the default surface.
 --
@@ -102,6 +102,7 @@ local stereo: { Block } = {
   width,
   Blocks.MonoBass.new("mono_bass", { freq = 100 }),
   Blocks.Haas.new("haas", { delay = 0.3, channel = "right" }),
+  Blocks.DelayLine.new("align", { time = 0 }),
   Blocks.LeftRight.new("lr", {
     left = Chain.new { Blocks.Gain.new("trim_l", { db = 0 }) },
     right = Chain.new { Blocks.Gain.new("trim_r", { db = 0 }) },

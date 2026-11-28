@@ -13,6 +13,7 @@ mod modulation;
 mod pitch;
 mod rhythm;
 mod space;
+mod utility;
 
 use patch::ParamSpec;
 use patch::chain::{BlockKind, ParamRef};
@@ -75,6 +76,7 @@ pub(crate) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Option<Box
         K::Delay { .. } | K::Reverb(_) | K::Shimmer(_) => space::build(kind, a, meter),
         K::PitchShift { .. } | K::Granular { .. } => pitch::build(kind, a),
         K::Stutter { .. } => rhythm::build(kind, a),
+        K::DelayLine { .. } => utility::build(kind, a),
         K::Limiter { .. }
         | K::Gate { .. }
         | K::DeEsser { .. }
@@ -174,6 +176,24 @@ impl Line {
     #[inline]
     pub fn at(&self, ago: usize) -> f32 {
         self.buf[self.index(ago.min(self.buf.len() - 1))]
+    }
+
+    /// The sample `d` samples ago, cubic (Hermite) interpolated: no high-frequency loss at
+    /// fractional delays, for delays that move (vibrato). Linear below one sample (the newer
+    /// neighbour doesn't exist yet).
+    #[inline]
+    pub fn tap_cubic(&self, d: f32) -> f32 {
+        let d = d.clamp(0.0, self.max_delay() - 1.0);
+        if d < 1.0 {
+            return self.tap(d);
+        }
+        let i = d as usize;
+        let t = d - i as f32;
+        let (xm1, x0, x1, x2) = (self.at(i - 1), self.at(i), self.at(i + 1), self.at(i + 2));
+        let c1 = 0.5 * (x1 - xm1);
+        let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+        let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+        ((c3 * t + c2) * t + c1) * t + x0
     }
 }
 
@@ -308,6 +328,10 @@ mod tests {
         assert_eq!(l.tap(0.0), 9.0);
         assert_eq!(l.tap(3.0), 6.0);
         assert_eq!(l.tap(2.5), 6.5);
+        // Cubic: exact on whole samples and on a straight line.
+        assert_eq!(l.tap_cubic(3.0), 6.0);
+        assert!((l.tap_cubic(2.5) - 6.5).abs() < 1e-6);
+        assert!((l.tap_cubic(0.5) - 8.5).abs() < 1e-6);
     }
 
     #[test]

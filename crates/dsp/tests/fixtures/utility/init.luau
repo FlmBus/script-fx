@@ -12,6 +12,7 @@ local chain = Chain.new({
   }),
   Blocks.LeftRight.new("lr", { right = Chain.new({ Blocks.Haas.new("haas", { delay = 12, channel = "right" }) }) }),
   wide,
+  Blocks.DelayLine.new("align", { time = 3.3 }),
   Blocks.MonoBass.new("mono", { freq = 120 }),
   Blocks.Pan.new("pan", { pan = -10 }),
   Blocks.Parallel.new("par", { mix = 30, branches = {

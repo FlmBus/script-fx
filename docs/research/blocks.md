@@ -43,7 +43,7 @@ plugins:
 
 | Category | Blocks |
 |---|---|
-| Utility | Gain, Pan, Width, MonoBass, Haas, Invert (polarity), DCBlock, Meter |
+| Utility | Gain, Pan, Width, MonoBass, Haas, DelayLine, Invert (polarity), DCBlock, Meter |
 | EQ | PeakEq, LowShelf, HighShelf |
 | Filter | LowPass, HighPass (slope 12–48), MorphFilter (SVF LP/BP/HP), LadderFilter, CombFilter, Formant, Resonator, DynamicEq |
 | Distortion | Drive, Waveshaper (custom curve), Wavefolder, Clipper, Rectifier, Bitcrusher, RingMod, Tape |
@@ -148,7 +148,9 @@ each of these multiplies what the existing blocks can do.
 - **DelayLine:** a short delay (0–50 ms), interpolated, no feedback, no mix. With a modulator on
   `time` it is vibrato, chorus, flanger or doppler; fixed, it is time alignment (also covers the
   "sample delay" of §4). `Delay` is an echo; `Chorus`/`Flanger` are sealed. The interpolated
-  delay line exists (`fx::Line`).
+  delay line exists (`fx::Line`). **Built 2026-11-28** (`fx/utility.rs`): `time` 0–50 ms, cubic
+  (Hermite) interpolation, the time gliding per sample; a fixed time within 1/1000 sample of a whole
+  one is taken whole, so alignment is bit-exact. Not reported as latency (it is the effect).
 - **AllPass / PhaseRotate:** shifts phase, not level (frequency, order). Phase alignment between
   tracks or bands, taming asymmetric peaks before a limiter, a building block for phasers and
   diffusion. The biquad shape exists internally (`EqShape::AllPass`).

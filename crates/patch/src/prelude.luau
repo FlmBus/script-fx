@@ -478,6 +478,8 @@ define("Width", "width", { pct("width", 0, 200, 100) })
 define("MonoBass", "mono_bass", { hz("freq", 20, 500, 120), num("dB/oct")("slope", 24, 48, 24, { step = 24, decimals = 0 }) })
 -- delay > 0 delays `channel` (default right), < 0 the other one
 define("Haas", "haas", { ms("delay", -40, 40, 10), "channel:side" })
+-- a short delay (no feedback, no mix): modulate `time` for vibrato/chorus/flanger, or align
+define("DelayLine", "delay_line", { ms("time", 0, 50, 0, { decimals = 2 }) })
 define("Invert", "invert", { "channels:channels" })
 define("DCBlock", "dc_block", {})
 define("Meter", "meter", {}, nil, true)

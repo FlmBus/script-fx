@@ -54,6 +54,9 @@ end
 declare extern type WidthBlock extends Block with
   params: { width: Param }
 end
+declare extern type DelayLineBlock extends Block with
+  params: { time: Param }
+end
 declare extern type MonoBassBlock extends Block with
   params: { freq: Param, slope: Param }
 end
@@ -274,6 +277,10 @@ declare Blocks: {
   MonoBass: { new: (id: string, o: { freq: Setting?, slope: Setting?, oversampling: number? }) -> MonoBassBlock },
   --- Utility · delays one channel by `delay` ms (-40..40): > 0 delays `channel` (default "right"), < 0 the other: Haas widening
   Haas: { new: (id: string, o: { delay: Setting?, channel: ("left" | "right")?, oversampling: number? }) -> HaasBlock },
+  --- Utility · a short delay of both channels: time ms (0..50, default 0), interpolated, no feedback, no
+  --- mix. Put a modulator on `time` for vibrato (or mix it with the dry signal in a Parallel for chorus /
+  --- flanger), or leave it fixed for time alignment. Not latency: the host doesn't compensate it
+  DelayLine: { new: (id: string, o: { time: Setting?, oversampling: number? }?) -> DelayLineBlock },
   --- Utility · polarity inversion (default "both")
   Invert: { new: (id: string, o: { channels: ("both" | "left" | "right")?, oversampling: number? }?) -> InvertBlock },
   --- Utility · removes DC offset (high-pass at 5 Hz)
