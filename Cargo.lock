@@ -3170,8 +3170,6 @@ dependencies = [
 [[package]]
 name = "nice-plug-iced"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "372c24cd16dd0f2a37633052f7666a794951018c3bec2a63a9dd13d65e9791ad"
 dependencies = [
  "crossbeam-utils",
  "iced_baseview",
