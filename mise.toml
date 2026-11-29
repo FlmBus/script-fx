@@ -1,0 +1,5 @@
+# Dev tools, pinned (https://mise.jdx.dev): `mise install` once, then they are on the PATH in this
+# folder (with `mise activate` in your shell) and in CI (jdx/mise-action).
+[tools]
+# Luau type checker: `cargo test -p patch --test typecheck` and the assistant's patch check use it.
+"github:JohnnyMorganz/luau-lsp" = "1.70.1"

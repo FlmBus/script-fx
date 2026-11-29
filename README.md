@@ -286,7 +286,8 @@ return { Panel = Panel }
   - *Editor / CI:* `luau-lsp` type-checks against `patches/.types/scriptfx.d.luau` (strict mode via
     `patches/.luaurc`): wrong prop types, missing props, a string where a Macro belongs, a
     non-metered block as `source`, typos in fields. `cargo test -p patch --test typecheck` runs it
-    (skipped if `luau-lsp` isn't installed). Components annotate their props:
+    (skipped if `luau-lsp` isn't installed; `mise install` installs the pinned version from
+    `mise.toml`, CI does the same and fails without it). Components annotate their props:
     `render = function(p: Props<{ label: string }>)`; own props must not reuse input names
     (`value`, `display`, `level`, …). Not caught: unknown *extra* props.
   - *Runtime:* everything is validated when the patch loads, errors point at the line: unknown

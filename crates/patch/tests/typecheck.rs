@@ -1,7 +1,8 @@
 //! Type-checks the bundled patches against `patches/.types/scriptfx.d.luau` with
 //! `luau-lsp analyze` (strict mode via `patches/.luaurc`). This also keeps the
 //! definitions file honest: it has to describe what the patches actually use.
-//! Skipped when `luau-lsp` isn't installed.
+//! Skipped when `luau-lsp` isn't installed (`mise install`, see mise.toml), except where
+//! `SCRIPTFX_REQUIRE_LUAU_LSP` is set (CI): there that is a failure.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,7 +19,8 @@ fn luau_lsp() -> Option<PathBuf> {
 #[test]
 fn bundled_patches_type_check() {
     let Some(bin) = luau_lsp() else {
-        eprintln!("luau-lsp not installed, skipping the type check");
+        assert!(std::env::var_os("SCRIPTFX_REQUIRE_LUAU_LSP").is_none(), "luau-lsp not found (mise install, see mise.toml)");
+        eprintln!("luau-lsp not installed (mise install), skipping the type check");
         return;
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();

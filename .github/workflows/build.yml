@@ -56,7 +56,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
+      # the tools in mise.toml (luau-lsp: the patches' type check)
+      - uses: jdx/mise-action@v5
       - run: cargo test --workspace
+        env:
+          # here a missing luau-lsp is a failure, not a skipped type check
+          SCRIPTFX_REQUIRE_LUAU_LSP: '1'
 
   package:
     needs: test
