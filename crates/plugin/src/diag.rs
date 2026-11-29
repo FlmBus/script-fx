@@ -355,17 +355,18 @@ pub fn editor_open(open: bool) {
 /// the UI scale on top: logged on the first frame and whenever any of it changes, so a window
 /// the host sized differently from what the shell lays out for shows in the log.
 /// `physical` in pixels, `logical` in points.
-pub fn note_window(physical: (u32, u32), logical: (f64, f64), scale_factor: f64, user_scale: f32, setting: f32) {
+pub fn note_window(physical: (u32, u32), logical: (f64, f64), scale_factor: f64, user_scale: f32, setting: f32, layout: (f32, f32)) {
     static LAST: std::sync::Mutex<Option<(u32, u32, u64, u32, u32)>> = std::sync::Mutex::new(None);
     let key = (physical.0, physical.1, scale_factor.to_bits(), user_scale.to_bits(), setting.to_bits());
+
     let Ok(mut last) = LAST.lock() else { return };
     if *last == Some(key) {
         return;
     }
     *last = Some(key);
-    let (w, h) = crate::WINDOW_SIZE;
+    let (w, h) = layout;
     nice_log!(
-        "window: physical {}×{} · logical {:.1}×{:.1} · scale factor {:.3} (user {:.2}, setting {:.2}) · the shell lays out for {w}×{h} logical",
+        "window: physical {}×{} · logical {:.1}×{:.1} · scale factor {:.3} (user {:.2}, setting {:.2}) · the shell lays out for {w}×{h}",
         physical.0,
         physical.1,
         logical.0,

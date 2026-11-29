@@ -23,3 +23,14 @@ marked `PATCH(scriptfx)`.
   Going back to 100 % then asked for 669 × 571 (the squeezed logical size × 1).
 - `adjust_size` now returns `wanted_size()` when the editor can't be resized. Resizable editors
   keep upstream's behaviour.
+
+## 3. Resizable editors: constraints at the zoom, and the size the host gave is kept (`src/editor.rs`)
+
+- `adjust_size` for a resizable editor with logical constraints: the min/max are in the editor's
+  points, which the user zoom scales too, so they are multiplied by zoom × system scale (upstream
+  applied the window's scale factor only, letting the window get smaller than the layout's minimum
+  at 125 %).
+- `IcedNiceContext::remember_logical_size(w, h)`: the app stores the size (in its own points, zoom
+  1) the host resized it to, so `size()`, the size checks and a zoom change start from it.
+  Upstream's `sync_window_size` stores the window's scale factor (which includes the zoom) as the
+  system's, so `wanted_size` would apply the zoom twice.

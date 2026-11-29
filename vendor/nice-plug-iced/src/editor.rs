@@ -251,6 +251,22 @@ impl EditorHandle for IcedEditorHandle {
         if !self.resize_hint.can_resize {
             return Some(self.editor_state.wanted_size());
         }
+        // PATCH(scriptfx): logical constraints are in the editor's points, which the zoom scales
+        // too (upstream applies only the window's scale factor, so at 125 % the window could get
+        // smaller than the layout's minimum).
+        if let SizeConstraints::Logical { min_size, max_size } = self.resize_hint.size_constraints {
+            let zoom = self.editor_state.zoom_factor.load();
+            let system = self.editor_state.system_scale_factor() as f64;
+            let native = |s: LogicalSize<f32>| NativeSize::<u32>::from_size(LogicalSize::new(s.width * zoom, s.height * zoom).into(), system);
+            let (mut w, mut h) = (new_size.width, new_size.height);
+            if let Some(min) = min_size.map(native) {
+                (w, h) = (w.max(min.width), h.max(min.height));
+            }
+            if let Some(max) = max_size.map(native) {
+                (w, h) = (w.min(max.width), h.min(max.height));
+            }
+            return Some(NativeSize { width: w, height: h });
+        }
         let current_size = window.size();
         Some(self.resize_hint.adjust_size(
             new_size,
@@ -424,6 +440,17 @@ impl IcedNiceContext {
     /// [`Program::scale_factor`] in order for the window to resize.
     pub fn set_user_scale_factor(&self, scale_factor: f32) {
         self.editor_state.set_user_scale_factor(scale_factor);
+    }
+
+    /// PATCH(scriptfx): remember the editor's size in its own points (at zoom 1) after the host
+    /// resized it, so `size()`, the size checks and a zoom change start from it. (Unlike
+    /// [`Self::sync_window_size`], this doesn't take the window's scale factor, which includes
+    /// the zoom, for the system's.)
+    pub fn remember_logical_size(&self, width: f32, height: f32) {
+        let size = Size::Logical(LogicalSize::new(width as f64, height as f64));
+        if self.editor_state.size.load() != size {
+            self.editor_state.size.store(size);
+        }
     }
 
     /// Sync the editor state with the current window size and zoom factor.

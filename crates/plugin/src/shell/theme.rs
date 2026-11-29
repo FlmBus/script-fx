@@ -227,12 +227,40 @@ pub const SIZE_CONTROL: f32 = 30.0;
 /// The mod dock below the stage: macros and modulators in one strip.
 pub const SIZE_DOCK: f32 = 108.0;
 
-/// The stage (the patch window) at rest = a patch surface's area: the editor minus top bar,
-/// gutters and the dock. The sizes are chosen so this is exactly the surface's 3:2
-/// (816×544): no letterbox bars around the surface (`stage_fits_the_surface` checks it). The notch
-/// hangs into it; the dock has a row of its own below it.
+/// The editor's size in its own points (the UI scale aside), as the host made the window: at
+/// least [`crate::WINDOW_SIZE`]. Set by the shell every frame (`set_window_size`); the layout
+/// grows with it (2026-11-29: a bigger window = a bigger stage, chain view and Matrix, the text
+/// the same size).
+static WINDOW: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(crate::WINDOW_SIZE.0.to_bits()), std::sync::atomic::AtomicU32::new(crate::WINDOW_SIZE.1.to_bits())];
+
+/// The window's size now (points).
+pub fn window_size() -> (f32, f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (f32::from_bits(WINDOW[0].load(Relaxed)), f32::from_bits(WINDOW[1].load(Relaxed)))
+}
+
+/// The window as the host made it; anything below the minimum counts as the minimum (the layout
+/// doesn't shrink).
+pub fn set_window_size(w: f32, h: f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (min_w, min_h) = crate::WINDOW_SIZE;
+    if w.is_finite() && h.is_finite() {
+        WINDOW[0].store(w.max(min_w).round().to_bits(), Relaxed);
+        WINDOW[1].store(h.max(min_h).round().to_bits(), Relaxed);
+    }
+}
+
+/// The stage (the patch window) = the window minus top bar, gutters and the dock. At the
+/// smallest window it is exactly a patch surface's 3:2 (816×544: no letterbox bars,
+/// `stage_fits_the_surface` checks it); a bigger window makes it bigger (the surface then scales
+/// up, letterboxed where the proportions differ). The notch hangs into it; the dock has a row of
+/// its own below it.
 pub fn stage_size() -> (f32, f32) {
-    let (w, h) = crate::WINDOW_SIZE;
+    stage_for(window_size())
+}
+
+fn stage_for((w, h): (f32, f32)) -> (f32, f32) {
     (w - 2.0 * SPACE_GUTTER, h - SIZE_TOP_BAR - 2.0 * SPACE_GUTTER - SPACE_2 - SIZE_DOCK)
 }
 
@@ -631,7 +659,7 @@ pub fn paper_scrollbar(t: &Theme, s: scrollable::Status) -> scrollable::Style {
 mod tests {
     #[test]
     fn stage_fits_the_surface() {
-        let (w, h) = super::stage_size();
+        let (w, h) = super::stage_for(crate::WINDOW_SIZE);
         assert_eq!(w * ui_components::HEIGHT, h * ui_components::WIDTH, "stage {w}×{h} isn't the surface's aspect ratio");
     }
 }

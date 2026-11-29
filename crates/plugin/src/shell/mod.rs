@@ -112,7 +112,21 @@ pub fn create(
     // clock (`frames()`) is the only trigger, so the frame rate is the one the user picked and a
     // quiet editor idles (`quality`). The poll timer also draws, and at its default 1/64 s it
     // fired ~1000×/s here: keep it slow (the editor doesn't use iced's poll events).
-    let settings = IcedNiceSettings::new().with_always_redraw(false).with_poll_interval(Duration::from_millis(250));
+    let settings = IcedNiceSettings::new()
+        .with_always_redraw(false)
+        .with_poll_interval(Duration::from_millis(250))
+        // The window can be made bigger (the layout grows, `theme::window_size`), not smaller
+        // than what the layout needs.
+        .with_resize_hint(nice_plug::editor::ResizeHint {
+            can_resize: true,
+            can_resize_horizontally: true,
+            can_resize_vertically: true,
+            size_constraints: nice_plug::editor::SizeConstraints::Logical {
+                min_size: Some(nice_plug::editor::dpi::LogicalSize::new(crate::WINDOW_SIZE.0, crate::WINDOW_SIZE.1)),
+                max_size: None,
+            },
+            ..nice_plug::editor::ResizeHint::NON_RESIZABLE
+        });
     // Per-frame logging and the stall watchdog (`diag.rs`): from here on every presented frame is
     // reported, whether or not this is a diagnostics build.
     crate::diag::install();
@@ -450,12 +464,14 @@ impl Shell {
                     self.tasks.push(iced::widget::operation::snap_to_end(chat::Chat::log_id()));
                 }
                 let w = self.ctx.window_size();
+                theme::set_window_size(w.logical.width as f32, w.logical.height as f32);
                 crate::diag::note_window(
                     (w.physical.width, w.physical.height),
                     (w.logical.width, w.logical.height),
                     w.scale_factor,
                     self.ctx.user_scale_factor(),
                     self.settings.ui_scale,
+                    theme::window_size(),
                 );
                 icons::set_scale(self.ctx.window_size().scale_factor as f32);
                 let scale = stage::surface_fit().0 * self.ctx.window_size().scale_factor as f32;
@@ -1259,6 +1275,12 @@ impl Shell {
         // The frame starts here: `view` plus iced's layout and draw are the "view+iced" part of a
         // frame line (`diag.rs`). The phase switches to `ICED_DRAW` when we hand the tree over.
         iced_wgpu::frame_stats::mark_frame_start();
+        // The window as the host made it (after a drag): the layout grows with it, and the editor
+        // remembers it (what it reports to the host, where a UI scale change starts from).
+        let w = self.ctx.window_size().logical;
+        theme::set_window_size(w.width as f32, w.height as f32);
+        let (lw, lh) = theme::window_size();
+        self.ctx.remember_logical_size(lw, lh);
         phase::enter(phase::VIEW);
         // `SCRIPTFX_DIAG_SLOW_MS`: a stuttering machine, here. Events then pile up into batches,
         // the way they do on a slow Windows or macOS frame.

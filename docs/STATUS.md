@@ -46,7 +46,11 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   scaling the stage, a modal, or growing the window: the stage stays usable, a block modal moves
   up above it). It stays open while the stage is used and steps aside while a source is dragged.
   Escape closes the editor, then the focus. Macros (dock and Surface) take modulators and show a
-  meta knob per route. Window 836 × 714 (stage still 816 × 544). Not yet: the knobs' focus rule,
+  meta knob per route. Window at least 836 × 714 (stage 816 × 544); since 2026-11-29 the host
+  may make it bigger and the layout grows with it (stage, chain view, Matrix; patch surfaces scale
+  up, letterboxed; text stays the same size; `theme::window_size`). The UI scale (settings) scales
+  everything on top; live changes work in Reaper and Carla after three vendored fixes
+  (`vendor/nice-plug-iced`, `vendor/baseview` §3). The size isn't saved with the project yet. Not yet: the knobs' focus rule,
   collapsing, the mockup's drag tag.
 - **Blur** (branch `mod-dock`): the zoom blur applies to the chain under the camera only, drawn
   as the renderer's backdrop (`shell/backdrop.rs`); everything drawn after it stays sharp.
