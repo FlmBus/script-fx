@@ -80,6 +80,25 @@ local function sync_beats(s)
   return beats
 end
 
+-- The note lengths a synced time or rate offers (a block's `note` choice), slowest first, in
+-- beats. Must match `patch::notes::NOTES` (a test checks).
+local NOTES = {
+  { "4 bars", 16 }, { "2 bars", 8 }, { "1 bar", 4 }, { "1/2.", 3 }, { "1/2", 2 }, { "1/4.", 1.5 },
+  { "1/2T", 4 / 3 }, { "1/4", 1 }, { "1/8.", 0.75 }, { "1/4T", 2 / 3 }, { "1/8", 0.5 }, { "1/16.", 0.375 },
+  { "1/8T", 1 / 3 }, { "1/16", 0.25 }, { "1/16T", 1 / 6 }, { "1/32", 0.125 }, { "1/64", 0.0625 },
+}
+local NOTE_LABELS = {}
+for i, n in ipairs(NOTES) do NOTE_LABELS[i] = n[1] end
+-- The note (0-based index) nearest `beats`: a patch may say "3/16".
+local function note_index(beats)
+  local best, dist = 0, math.huge
+  for i, n in ipairs(NOTES) do
+    local d = math.abs(math.log(n[2] / beats))
+    if d < dist then best, dist = i - 1, d end
+  end
+  return best
+end
+
 -- Samples a transfer curve (function or list) into a plain list for the DSP side.
 local CURVE_POINTS = 1025
 local function sample_curve(v, what, level)
@@ -119,7 +138,9 @@ local KINDS = {
   -- A note length synced to the host tempo: "1/4", "1/8." (dotted), "1/16t" (triplet), "2/1" (two bars).
   sync = { function(v) return type(v) == "string" and sync_beats(v) ~= nil end, 'a note length like "1/8", "1/8." or "1/16t"' },
   -- A knob's start value (the block makes it a Param, see Blocks below).
-  setting  = { function(v) return type(v) == "number" end, "a number (the start value; to control it, use block.params.<name>)" },
+  -- (choices also take one of their option names, toggles true/false; checked in Blocks)
+  setting  = { function(v) return type(v) == "number" or type(v) == "string" or type(v) == "boolean" end,
+               "a number (the start value; to control it, use block.params.<name>)" },
   settings = { list_of(function(v) return type(v) == "number" end), "a non-empty list of numbers" },
   chain    = { function(v) return is(v, Chain) end, "a Chain" },
   chains   = { list_of(function(v) return is(v, Chain) end), "a non-empty list of Chains" },
@@ -249,6 +270,17 @@ function Macro:drives(param, o)
     fail(fmt("Macro '%s': drives() expects a Param, got %s", self.id, describe(param)), 2)
   end
   local what = fmt("Macro '%s' -> '%s'", self.id, param.id)
+  -- a choice's from/to may be option names: :drives(echo.params.note, { from = "1/16", to = "1/2" })
+  if param.options then
+    o = table.clone(o or {})
+    for _, k in { "from", "to" } do
+      if type(o[k]) == "string" then
+        local i = table.find(param.options, o[k])
+        if not i then fail(fmt("%s: %s must be one of %s, got %q", what, k, table.concat(param.options, ", "), o[k]), 2) end
+        o[k] = i - 1
+      end
+    end
+  end
   o = options(what, o, TARGET_FIELDS, 2)
   for _, t in ipairs(self.targets) do
     if t.param == param then fail(what .. ": this macro already drives that param", 2) end
@@ -346,6 +378,23 @@ local function knob(unit, log)
   end
 end
 local dB, pct, hz, ms, sec = knob("dB"), knob("%"), knob("Hz", true), knob("ms", true), knob("s", true)
+-- A choice: one of `labels`, as a stepped param 0..n-1 (live, automatable, macros can step it).
+-- The patch gives the start value as a label or an index; `default` is a label.
+local function choice(name, labels, default)
+  local d = table.find(labels, default)
+  assert(d, "choice default " .. tostring(default))
+  return { name = name, kind = "setting",
+           meta = { unit = "", min = 0, max = #labels - 1, default = d - 1, decimals = 0, step = 1, options = labels } }
+end
+-- An on/off switch (a choice of Off, On); the patch gives true/false or 0/1.
+local function toggle(name, default)
+  return choice(name, { "Off", "On" }, default and "On" or "Off")
+end
+-- The pair every tempo-capable block has: `synced` (follow the host tempo) and `note` (which
+-- note length then). A patch writes `sync = "1/8."`; the block turns it into these two.
+local function sync_settings()
+  return toggle("synced", false), choice("note", NOTE_LABELS, "1/4")
+end
 local function num(unit, log) return knob(unit, log) end
 local ratio = num(":1")
 
@@ -355,7 +404,8 @@ local function title(name) return (name:gsub("_", " "):gsub("^%l", string.upper)
 local function block_param(block_id, name, display, meta, value)
   return setmetatable({ id = block_id .. "." .. name, name = display, min = meta.min, max = meta.max,
                         default = value or meta.default, unit = meta.unit, decimals = meta.decimals,
-                        scale = meta.scale, step = meta.step, __ref = "param." .. block_id .. "." .. name }, Param)
+                        scale = meta.scale, step = meta.step, options = meta.options,
+                        __ref = "param." .. block_id .. "." .. name }, Param)
 end
 
 -- `check(o)` returns an error message for constraints between options.
@@ -373,14 +423,29 @@ local function define(name, kind, fields, check, metered)
     o = options(what, o, fields, 2)
     local msg = check and check(o)
     if msg then fail(what .. ": " .. msg, 2) end
-    -- Plain data for the DSP side (curves sampled, notes in Hz, sync in beats, settings as Params).
+    -- Plain data for the DSP side (curves sampled, notes in Hz, settings as Params).
     o = table.clone(o)
+    -- `sync = "1/8."` is the patch's way to say synced + that note
+    if o.sync ~= nil then
+      if o.synced ~= nil or o.note ~= nil then fail(what .. ": give either sync or synced/note", 2) end
+      o.synced, o.note, o.sync = 1, note_index(sync_beats(o.sync)), nil
+    end
     local params = {}
     for _, f in ipairs(fields) do
       local v = o[f.name]
       if f.kind == "setting" then
         if v ~= nil or not f.optional then
           local m = f.meta
+          if m.options and type(v) == "string" then
+            local i = table.find(m.options, v)
+            if not i then fail(fmt("%s: %s must be one of %s, got %q", what, f.name, table.concat(m.options, ", "), v), 2) end
+            v = i - 1
+          elseif m.options and type(v) == "boolean" and #m.options == 2 then
+            v = v and 1 or 0
+          elseif v ~= nil and type(v) ~= "number" then
+            fail(fmt("%s: '%s' must be a number (the start value; to control it, use block.params.%s), got %s",
+                     what, f.name, f.name, describe(v)), 2)
+          end
           if v ~= nil and (v < math.min(m.min, m.max) or v > math.max(m.min, m.max)) then
             fail(fmt("%s: %s must be %g..%g %s, got %g", what, f.name, m.min, m.max, m.unit, v), 2)
           end
@@ -508,25 +573,26 @@ define("DynamicEq", "dynamic_eq", { hz("freq", 20, 20000, 1000), num("")("q", 0.
                                     ratio("ratio", 1, 20, 3), dB("range", 0, 24, 12), ms("attack", 0.1, 200, 5),
                                     ms("release", 5, 2000, 100), "mode:cut|boost", "detector_chain:chain" }, nil, true)
 
+local synced_field, note_field = sync_settings()
 -- Modulation (sync overrides rate: the LFO cycle is that note length at the host tempo)
-define("Chorus", "chorus", { hz("rate", 0.01, 20, 0.8), "sync:sync", pct("depth", 0, 100, 50), pct("mix", 0, 100, 50) })
-define("Flanger", "flanger", { hz("rate", 0.01, 20, 0.3), "sync:sync", pct("depth", 0, 100, 70), pct("feedback", -99, 99, 50),
+define("Chorus", "chorus", { hz("rate", 0.01, 20, 0.8), "sync:sync", synced_field, note_field, pct("depth", 0, 100, 50), pct("mix", 0, 100, 50) })
+define("Flanger", "flanger", { hz("rate", 0.01, 20, 0.3), "sync:sync", synced_field, note_field, pct("depth", 0, 100, 70), pct("feedback", -99, 99, 50),
                                pct("mix", 0, 100, 50) })
-define("Phaser", "phaser", { hz("rate", 0.01, 20, 0.5), "sync:sync", pct("depth", 0, 100, 70), pct("feedback", -99, 99, 30),
+define("Phaser", "phaser", { hz("rate", 0.01, 20, 0.5), "sync:sync", synced_field, note_field, pct("depth", 0, 100, 70), pct("feedback", -99, 99, 30),
                              hz("freq", 50, 10000, 800), "stages:integer", pct("mix", 0, 100, 50) }, function(o)
   if o.stages and (o.stages < 2 or o.stages > 12 or o.stages % 2 ~= 0) then return "stages must be 2, 4, ..., 12" end
 end)
 -- phase_offset: LFO phase shift in degrees (synced + host playing: relative to the host's beat grid)
-define("Tremolo", "tremolo", { hz("rate", 0.01, 20, 5), "sync:sync", num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
+define("Tremolo", "tremolo", { hz("rate", 0.01, 20, 5), "sync:sync", synced_field, note_field, num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
                                pct("depth", 0, 100, 50), "shape:sine|triangle|square" })
-define("AutoPan", "auto_pan", { hz("rate", 0.01, 20, 1), "sync:sync", num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
+define("AutoPan", "auto_pan", { hz("rate", 0.01, 20, 1), "sync:sync", synced_field, note_field, num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
                                 pct("depth", 0, 100, 100), "shape:sine|triangle|square" })
 
 -- Space
-define("Delay", "delay", { ms("time", 1, 4000, 375), "sync:sync", pct("feedback", 0, 100, 35), pct("mix", 0, 100, 30),
+define("Delay", "delay", { ms("time", 1, 4000, 375), "sync:sync", synced_field, note_field, pct("feedback", 0, 100, 35), pct("mix", 0, 100, 30),
                            "pingpong:boolean", "feedback_chain:chain" })
 -- freeze: > 0.5 = infinite sustain (a switch; drive it with a macro)
-define("Reverb", "reverb", reverb({ num("")("freeze", 0, 1, 0, { decimals = 0 }) }))
+define("Reverb", "reverb", reverb({ toggle("freeze", false) }))
 define("Shimmer", "shimmer", reverb({ num("st")("pitch", -24, 24, 12, { decimals = 0 }), pct("amount", 0, 100, 50) }))
 
 -- Pitch
@@ -538,7 +604,7 @@ define("Granular", "granular", { ms("grain", 5, 500, 80), num("/s", true)("densi
                                  pct("width", 0, 200, 100), pct("mix", 0, 100, 50) })
 
 -- Rhythm (active: > 0.5 = repeating; drive it with a macro)
-define("Stutter", "stutter", { num("")("active", 0, 1, 0, { decimals = 0 }), ms("length", 10, 2000, 125), "sync:sync",
+define("Stutter", "stutter", { toggle("active", false), ms("length", 10, 2000, 125), "sync:sync", synced_field, note_field,
                                pct("mix", 0, 100, 100) })
 
 -- Dynamics (`detector_chain` on the compressors, Transient, Gate, DeEsser, DynamicEq: the detector
@@ -799,7 +865,7 @@ return function(p)
       index[prm] = #params
       params[#params + 1] = { id = prm.id, name = prm.name, min = prm.min, max = prm.max,
                               default = prm.default, unit = prm.unit, decimals = prm.decimals, scale = prm.scale,
-                              step = prm.step }
+                              step = prm.step, options = prm.options }
     end
     return index[prm]
   end

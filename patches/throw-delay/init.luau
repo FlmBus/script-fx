@@ -9,8 +9,9 @@
 -- the repeats fall behind the voice instead of fighting it. Why ducking: the echoes fill the gaps
 -- between phrases and stay out of the way of the words.
 -- On a send: Throw all the way up = only the echoes (no dry signal).
--- The lesson: processing inside the feedback loop, and a modulator (Follow) on a knob. How
--- hard it ducks is that route's amount: drag it in the Matrix.
+-- The lesson: processing inside the feedback loop, a modulator (Follow) on a knob, and a macro
+-- that steps through choices (Time: note lengths). How hard it ducks is that route's amount: drag
+-- it in the Matrix.
 
 local dark = Blocks.LowPass.new("dark", { freq = 5000, slope = 12 })
 local dirt = Blocks.Tape.new("dirt", { drive = 4, wow = 10, flutter = 5 })
@@ -21,6 +22,8 @@ local echo = Blocks.Delay.new("echo", {
 
 local macros = {
   Macro.new("throw", "Throw", { default = 0.3 }):drives(echo.params.mix, { from = 0, to = 100 }),
+  -- a sixteenth to a half note; the default is the quarter (sync = "1/4" above)
+  Macro.new("time", "Time"):drives(echo.params.note, { from = "1/16", to = "1/2" }),
   Macro.new("repeats", "Repeats", { default = 0.4 }):drives(echo.params.feedback, { from = 0, to = 90 }),
   Macro.new("dark", "Dark", { default = 0.4 }):drives(dark.params.freq, { from = 14000, to = 1500, curve = "exp" }),
   Macro.new("dirt", "Dirt", { default = 0.25 })

@@ -64,10 +64,7 @@ pub(super) fn draws(kind: &BlockKind) -> bool {
 /// The main settings, for the caption.
 pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String) -> String {
     let join = |parts: &[(&str, &ParamRef)]| parts.iter().map(|(l, r)| format!("{l}{}", show(r))).collect::<Vec<_>>().join(" · ");
-    let rate = |rate: &ParamRef, sync: &Option<f32>| match sync {
-        Some(beats) => format!("{} beat{}", trim(*beats), if *beats == 1.0 { "" } else { "s" }),
-        None => show(rate),
-    };
+    let rate = |rate: &ParamRef, synced: &ParamRef, note: &ParamRef| if v(synced) > 0.5 { show(note) } else { show(rate) };
     match kind {
         BlockKind::MorphFilter { freq, morph, resonance } => join(&[("", freq), ("morph ", morph), ("res ", resonance)]),
         BlockKind::LadderFilter { freq, resonance, drive } => join(&[("", freq), ("res ", resonance), ("drive ", drive)]),
@@ -109,11 +106,11 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
             Channels::Left => "left channel inverted".into(),
             Channels::Right => "right channel inverted".into(),
         },
-        BlockKind::Chorus { rate: r, sync, depth, .. } => format!("{} · depth {}", rate(r, sync), show(depth)),
-        BlockKind::Flanger { rate: r, sync, depth, feedback, .. } => format!("{} · depth {} · feedback {}", rate(r, sync), show(depth), show(feedback)),
-        BlockKind::Phaser { rate: r, sync, freq, stages, .. } => format!("{} stages · {} · centre {}", stages.unwrap_or(6), rate(r, sync), show(freq)),
-        BlockKind::Tremolo { rate: r, sync, depth, shape, .. } | BlockKind::AutoPan { rate: r, sync, depth, shape, .. } => {
-            format!("{} · depth {} · {}", rate(r, sync), show(depth), shape_name(*shape))
+        BlockKind::Chorus { rate: r, synced, note, depth, .. } => format!("{} · depth {}", rate(r, synced, note), show(depth)),
+        BlockKind::Flanger { rate: r, synced, note, depth, feedback, .. } => format!("{} · depth {} · feedback {}", rate(r, synced, note), show(depth), show(feedback)),
+        BlockKind::Phaser { rate: r, synced, note, freq, stages, .. } => format!("{} stages · {} · centre {}", stages.unwrap_or(6), rate(r, synced, note), show(freq)),
+        BlockKind::Tremolo { rate: r, synced, note, depth, shape, .. } | BlockKind::AutoPan { rate: r, synced, note, depth, shape, .. } => {
+            format!("{} · depth {} · {}", rate(r, synced, note), show(depth), shape_name(*shape))
         }
         BlockKind::BandSplit { crossovers, slope, .. } => format!("{} dB/oct · {}", v(slope).round(), crossovers.iter().map(show).collect::<Vec<_>>().join(" · ")),
         BlockKind::Parallel { branches, mix } => match mix {
@@ -121,12 +118,9 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
             None => format!("{} branches, summed", branches.len()),
         },
         BlockKind::Granular { grain, density, spread, .. } => join(&[("grain ", grain), ("", density), ("spread ", spread)]),
-        BlockKind::Stutter { active, length, sync, .. } => {
+        BlockKind::Stutter { active, length, synced, note, .. } => {
             let on = if v(active) > 0.5 { "repeating" } else { "off" };
-            match sync {
-                Some(beats) => format!("{} beat slice · {on}", trim(*beats)),
-                None => format!("{} slice · {on}", show(length)),
-            }
+            format!("{} slice · {on}", if v(synced) > 0.5 { show(note) } else { show(length) })
         }
         BlockKind::MidSide { .. } => "encode · mid ‖ side · decode".into(),
         BlockKind::Feedback { amount, delay, .. } => format!("amount {} · every {} ({})", show(amount), show(delay), ring_hz(v(delay))),
@@ -138,7 +132,7 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
 
 /// Draws the block's display into `plot`.
 pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32) {
-    let hz = |rate: &ParamRef, sync: &Option<f32>| match sync {
+    let hz = |rate: &ParamRef, synced: &ParamRef, note: &ParamRef| match patch::notes::synced(v(synced), v(note)) {
         Some(beats) => tempo / 60.0 / beats,
         None => v(rate),
     };
@@ -185,8 +179,8 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
         BlockKind::Granular { grain, density, spread, pitch, jitter, reverse, .. } => {
             granular(f, plot, v(grain), v(density), v(spread), v(pitch), v(jitter), v(reverse) / 100.0)
         }
-        BlockKind::Stutter { active, length, sync, .. } => {
-            let ms = match sync {
+        BlockKind::Stutter { active, length, synced, note, .. } => {
+            let ms = match patch::notes::synced(v(synced), v(note)) {
                 Some(beats) => beats * 60_000.0 / tempo,
                 None => v(length),
             };
@@ -197,11 +191,11 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
         BlockKind::DelayLine { time } => delay_line(f, plot, v(time)),
         BlockKind::MonoBass { freq, slope } => mono_bass(f, plot, v(freq), v(slope)),
         BlockKind::Invert { channels } => invert(f, plot, *channels),
-        BlockKind::Chorus { rate, sync, depth, .. } => chorus(f, plot, hz(rate, sync), v(depth) / 100.0),
+        BlockKind::Chorus { rate, synced, note, depth, .. } => chorus(f, plot, hz(rate, synced, note), v(depth) / 100.0),
         BlockKind::Flanger { .. } => swept(f, plot, kind, v, None),
         BlockKind::Phaser { freq, .. } => swept(f, plot, kind, v, Some(v(freq))),
-        BlockKind::Tremolo { rate, sync, depth, shape, phase_offset } => tremolo(f, plot, hz(rate, sync), v(depth) / 100.0, *shape, v(phase_offset)),
-        BlockKind::AutoPan { rate, sync, depth, shape, phase_offset } => auto_pan(f, plot, hz(rate, sync), v(depth) / 100.0, *shape, v(phase_offset)),
+        BlockKind::Tremolo { rate, synced, note, depth, shape, phase_offset } => tremolo(f, plot, hz(rate, synced, note), v(depth) / 100.0, *shape, v(phase_offset)),
+        BlockKind::AutoPan { rate, synced, note, depth, shape, phase_offset } => auto_pan(f, plot, hz(rate, synced, note), v(depth) / 100.0, *shape, v(phase_offset)),
         BlockKind::BandSplit { crossovers, slope, .. } => band_split(f, plot, &crossovers.iter().map(v).collect::<Vec<_>>(), v(slope)),
         BlockKind::Parallel { branches, mix } => {
             let wet = branches.iter().filter(|c| !c.0.is_empty()).count();

@@ -101,7 +101,7 @@ Chains are sketches; values are starting points to tune by ear.
   AI's `get_analysis` / `request_listen` tools to close the loop.
 
 ### Throw Delay
-**Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Differences: the note value is fixed at 1/4 (a Time macro needs `ms | sync` choices on block knobs); Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
+**Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Time (a macro stepping the echo's `note` from 1/16 to 1/2, added once choice params existed, the first thing the standard library pulled in). Differences: Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
 - Chain: `Parallel { dry, Delay(sync, pingpong, feedback_chain = HighPass → LowPass → Tape) }`;
   the **Follow** modulator pulls the wet level down while the input is loud (ducking).
 - Macros: **Throw** (wet level, meant to be automated on the last word), **Time** (note value),
@@ -214,7 +214,7 @@ Next for it:
 | Noise block | Tape Machine |
 | Resonator notes as params | In Key |
 | Key detection in the analysis; the AI's layer-2 tools | In Key, Master |
-| `ms | sync` on block times | Throw Delay, Room / Plate / Spring |
+| ~~`ms | sync` on block times~~ built 2026-11-29 (choice/toggle params, timed knob cells) | Throw Delay, Room / Plate / Spring |
 
 ## Build order
 

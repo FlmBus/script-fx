@@ -34,6 +34,8 @@ pub enum Message {
     Choice(choice::Pick),
     /// Another page of the open modal's controls.
     Page(usize),
+    /// Open (place on the page) or close a select's palette in the open modal.
+    Select(Option<usize>),
 }
 
 /// What the surface needs from the shell to lay itself out.
@@ -56,6 +58,8 @@ pub struct ChainSurface {
     motion: Option<motion::Motion>,
     /// The open modal's page of controls (back to the first for every block).
     page: usize,
+    /// The open modal's select whose palette is open (its place on the page).
+    select: Option<usize>,
 }
 
 impl ChainSurface {
@@ -71,6 +75,7 @@ impl ChainSurface {
         }
         self.open = Some(id);
         self.page = 0;
+        self.select = None;
         self.motion = Some(motion::Motion::new(motion::Kind::Open, now));
     }
 
@@ -109,11 +114,18 @@ impl ChainSurface {
         self.motion = Some(motion::Motion::new(motion::Kind::Pan(start), now));
         self.open = Some(next);
         self.page = 0;
+        self.select = None;
     }
 
     /// Shows another page of the open modal's controls.
     pub fn set_page(&mut self, page: usize) {
         self.page = page;
+        self.select = None;
+    }
+
+    /// Opens (place on the page) or closes a select's palette.
+    pub fn set_select(&mut self, select: Option<usize>) {
+        self.select = select;
     }
 
     /// Does the open modal point at params the patch no longer has? (It changed under the UI.)
@@ -301,13 +313,15 @@ impl ChainSurface {
         // The content, laid out at the modal's place and drawn scaled into the box.
         if let Some(block) = find_block(&patch.chain, &look.body.id).filter(|_| look.body.alpha > 0.0) {
             // The page belongs to the open block; one sliding out shows its first.
-            let page = if Some(look.body.id.as_str()) == open { self.page } else { 0 };
-            let body = block_modal::view(patch, values, block, ctx.source_drag, look.body.title, page)
+            let mine = Some(look.body.id.as_str()) == open;
+            let (page, select) = if mine { (self.page, self.select) } else { (0, None) };
+            let body = block_modal::view(patch, values, block, ctx.source_drag, look.body.title, page, select)
                 .map(|m| match m {
                     block_modal::Message::Close => Message::Close,
                     block_modal::Message::Knob(i, e) => Message::Knob(i, e),
                     block_modal::Message::Choice(p) => Message::Choice(p),
                     block_modal::Message::Page(i) => Message::Page(i),
+                    block_modal::Message::Select(s) => Message::Select(s),
                 });
             let offset = look.body.at - target.position();
             let body = container(pin(body).x(target.x).y(target.y)).width(Fill).height(Fill);

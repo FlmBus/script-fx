@@ -131,11 +131,8 @@ impl Display<'_> {
                 show(&[("", &c.threshold), ("ratio ", &c.ratio), ("knee ", &c.knee)])
             }
             BlockKind::Limiter { ceiling, release, .. } => show(&[("ceiling ", ceiling), ("release ", release)]),
-            BlockKind::Delay { time, sync, feedback, pingpong, .. } => {
-                let step = match sync {
-                    Some(beats) => format!("every {} beat{}", trim(*beats), if *beats == 1.0 { "" } else { "s" }),
-                    None => format!("every {}", self.show(time)),
-                };
+            BlockKind::Delay { time, synced, note, feedback, pingpong, .. } => {
+                let step = if self.value(synced) > 0.5 { format!("every {}", self.show(note)) } else { format!("every {}", self.show(time)) };
                 format!("{step} · feedback {}{}", self.show(feedback), if *pingpong { " · ping-pong" } else { "" })
             }
             k => live::caption(k, &|r| self.show(r), &self.values.tap).unwrap_or_else(|| params::caption(k, &|r| self.value(r), &|r| self.show(r))),
@@ -395,10 +392,10 @@ const TAPS_SECONDS: f32 = 4.0;
 /// The dry hit (grey) and the repeats on a fixed 0–4 s axis, each as high as it's loud; ping-pong
 /// alternates them above (left) and below (right) the line.
 fn taps(f: &mut Frame, plot: Plot, kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, tempo: f32) {
-    let BlockKind::Delay { time, sync, feedback, mix, pingpong, .. } = kind else { return };
+    let BlockKind::Delay { time, synced, note, feedback, mix, pingpong, .. } = kind else { return };
     let a = params::inner(plot);
     let (fb, wet) = ((v(feedback) / 100.0).clamp(0.0, 1.0), (v(mix) / 100.0).clamp(0.0, 1.0));
-    let seconds = match sync {
+    let seconds = match patch::notes::synced(v(synced), v(note)) {
         Some(beats) => beats * 60.0 / tempo,
         None => v(time) / 1000.0,
     }

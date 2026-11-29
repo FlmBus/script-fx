@@ -130,22 +130,22 @@ declare extern type DynamicEqBlock extends MeteredBlock with
   params: { freq: Param, q: Param, threshold: Param, ratio: Param, range: Param, attack: Param, release: Param }
 end
 declare extern type ChorusBlock extends Block with
-  params: { rate: Param, depth: Param, mix: Param }
+  params: { rate: Param, depth: Param, mix: Param, synced: Param, note: Param }
 end
 declare extern type FlangerBlock extends Block with
-  params: { rate: Param, depth: Param, feedback: Param, mix: Param }
+  params: { rate: Param, depth: Param, feedback: Param, mix: Param, synced: Param, note: Param }
 end
 declare extern type PhaserBlock extends Block with
-  params: { rate: Param, depth: Param, feedback: Param, freq: Param, mix: Param }
+  params: { rate: Param, depth: Param, feedback: Param, freq: Param, mix: Param, synced: Param, note: Param }
 end
 declare extern type TremoloBlock extends Block with
-  params: { rate: Param, phase_offset: Param, depth: Param }
+  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param, note: Param }
 end
 declare extern type AutoPanBlock extends Block with
-  params: { rate: Param, phase_offset: Param, depth: Param }
+  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param, note: Param }
 end
 declare extern type DelayBlock extends Block with
-  params: { time: Param, feedback: Param, mix: Param }
+  params: { time: Param, feedback: Param, mix: Param, synced: Param, note: Param }
 end
 declare extern type ReverbBlock extends Block with
   params: { size: Param, decay: Param, damping: Param, predelay: Param, width: Param, mix: Param, freeze: Param }
@@ -160,7 +160,7 @@ declare extern type GranularBlock extends Block with
   params: { grain: Param, density: Param, spread: Param, pitch: Param, jitter: Param, reverse: Param, width: Param, mix: Param }
 end
 declare extern type StutterBlock extends Block with
-  params: { active: Param, length: Param, mix: Param }
+  params: { active: Param, length: Param, mix: Param, synced: Param, note: Param }
 end
 export type CompParams = {
   threshold: Param, ratio: Param, attack: Param, release: Param, knee: Param, makeup: Param, mix: Param,
@@ -228,6 +228,11 @@ end
 -- ("<block id>.<setting>", saved with the project), reachable as block.params.<setting>.
 -- Not given = the block type's default; out of range = an error.
 export type Setting = number
+-- A switch's start value (a knob with two options, Off and On: automatable, a macro flips it)
+export type Toggle = boolean | number
+-- The note lengths a synced time or rate offers (a block's `note`), slowest first
+export type Note = "4 bars" | "2 bars" | "1 bar" | "1/2." | "1/2" | "1/4." | "1/2T" | "1/4" | "1/8." | "1/4T" | "1/8"
+  | "1/16." | "1/8T" | "1/16" | "1/16T" | "1/32" | "1/64"
 export type Sync = string                                                        -- "1/8", "1/8.", "1/16t", "1/1"
 export type LfoShape = "sine" | "triangle" | "square"
 
@@ -266,7 +271,11 @@ declare Chain: {
 -- Utility, EQ, Filter, Dynamics, Distortion, Modulation, Space, Pitch, Rhythm, Routing.
 -- (Search by category, e.g. "Routing ·".) Percent settings are 0..100 unless noted.
 -- `sync` (LFO and time blocks): a note length at the host tempo ("1/4", "1/8." dotted,
--- "1/16t" triplet, "2/1" two bars); overrides `rate` / `time` / `length`.
+-- "1/16t" triplet, "2/1" two bars); overrides `rate` / `time` / `length`. It is shorthand for the
+-- block's two live settings: `synced` (a switch: follow the tempo) and `note` (which note length,
+-- one of `Note`). Both are params like any knob: `block.params.note` can be driven by a macro with
+-- note names, `:drives(echo.params.note, { from = "1/16", to = "1/2" })`, and the block's knob
+-- shows `ms | ♪` pills. Switches (`freeze`, `active`, `synced`) take true/false.
 --
 -- `detector_chain` (compressors, Transient, Gate, DeEsser, DynamicEq): an internal sidechain. The
 -- detector hears the input through this Chain instead of the input itself (a HighPass so the bass
@@ -355,28 +364,28 @@ declare Blocks: {
   DynamicEq: { new: (id: string, o: { freq: Setting?, q: Setting?, threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, release: Setting?, mode: ("cut" | "boost")?, detector_chain: Chain?, oversampling: number? }) -> DynamicEqBlock },
 
   --- Modulation · chorus: rate Hz (default 0.8) or sync, depth % (default 50), mix % (default 50)
-  Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
+  Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
   --- Modulation · flanger: rate Hz (default 0.3) or sync, depth % (default 70), feedback % -99..99
   --- (default 50), mix % (default 50)
-  Flanger: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, feedback: Setting?, mix: Setting?, oversampling: number? }?) -> FlangerBlock },
+  Flanger: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, depth: Setting?, feedback: Setting?, mix: Setting?, oversampling: number? }?) -> FlangerBlock },
   --- Modulation · phaser: rate Hz (default 0.5) or sync, depth % (default 70), feedback % -99..99
   --- (default 30), freq = sweep center Hz (default 800), stages 2..12 even (default 6), mix % (default 50)
-  Phaser: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, feedback: Setting?, freq: Setting?, stages: number?, mix: Setting?, oversampling: number? }?) -> PhaserBlock },
+  Phaser: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, depth: Setting?, feedback: Setting?, freq: Setting?, stages: number?, mix: Setting?, oversampling: number? }?) -> PhaserBlock },
   --- Modulation · tremolo (volume LFO): rate Hz (default 5) or sync, depth % (default 50), shape,
   --- phase_offset = LFO phase shift in degrees (default 0). Synced + host playing: locked to the beat
   --- grid (a "1/4" square tremolo is loud on the first half of every beat; phase_offset 180 flips it)
-  Tremolo: { new: (id: string, o: { rate: Setting?, sync: Sync?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> TremoloBlock },
+  Tremolo: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> TremoloBlock },
   --- Modulation · auto-pan (balance LFO): rate Hz (default 1) or sync, depth % (default 100), shape,
   --- phase_offset in degrees (default 0; synced + host playing: locked to the beat grid, like Tremolo)
-  AutoPan: { new: (id: string, o: { rate: Setting?, sync: Sync?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> AutoPanBlock },
+  AutoPan: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> AutoPanBlock },
 
   --- Space · echo: time ms (1..4000, default 375) or sync, feedback % (default 35), mix % (default 30),
   --- pingpong (bounce L/R); feedback_chain processes every repeat (e.g. a filter, a crusher, a pitch shift)
-  Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
+  Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, synced: Toggle?, note: Note?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
   --- Space · reverb (8-line feedback delay network): size % (default 50), decay s (RT60, default 2),
   --- damping % (default 50), predelay ms (default 0), width % (default 100), mix % (default 30),
-  --- freeze (> 0.5 = infinite sustain, no new input; drive it with a Param for a toggle)
-  Reverb: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, freeze: Setting?, oversampling: number? }?) -> ReverbBlock },
+  --- freeze (a switch: infinite sustain, no new input)
+  Reverb: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, freeze: Toggle?, oversampling: number? }?) -> ReverbBlock },
   --- Space · shimmer reverb: the reverb's tail is pitch-shifted back into it (pitch semitones, default 12;
   --- amount %, default 50); other settings as Reverb
   Shimmer: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, pitch: Setting?, amount: Setting?, oversampling: number? }?) -> ShimmerBlock },
@@ -389,9 +398,9 @@ declare Blocks: {
   --- pitch cents (default 0), reverse % of grains (default 0), width % (default 100), mix % (default 50)
   Granular: { new: (id: string, o: { grain: Setting?, density: Setting?, spread: Setting?, pitch: Setting?, jitter: Setting?, reverse: Setting?, width: Setting?, mix: Setting?, oversampling: number? }?) -> GranularBlock },
 
-  --- Rhythm · stutter / beat repeat: while active > 0.5 (drive it with a Param/Macro), the slice of
+  --- Rhythm · stutter / beat repeat: while `active` is on (a switch; drive it with a macro), the slice of
   --- length ms (default 125) or sync that started then repeats; mix % (default 100)
-  Stutter: { new: (id: string, o: { active: Setting?, length: Setting?, sync: Sync?, mix: Setting?, oversampling: number? }) -> StutterBlock },
+  Stutter: { new: (id: string, o: { active: Toggle?, length: Setting?, sync: Sync?, synced: Toggle?, note: Note?, mix: Setting?, oversampling: number? }) -> StutterBlock },
 
   --- Dynamics · versatile compressor, every behaviour a knob (detector, topology, ratio curve, program-
   --- dependent release, link, saturation, lookahead); defaults: clean feed-forward, peak, 2:1, 5/100 ms,

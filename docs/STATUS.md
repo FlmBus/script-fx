@@ -80,7 +80,20 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   stays. The chain ↔ modal blur keeps the notch, the sheets and the modal sharp (through the
   stage's scale).
 - **Rates:** LFO and Step have `Hz | sync` (pills on the Rate knob; `sync = "1/8"` in Luau, a note
-  length overriding `rate_hz`). Block rates (`sync` on Chorus, Delay, …) are still patch-only.
+  length overriding `rate_hz`). **Block rates and times too (2026-11-29):** the seven tempo blocks
+  (Chorus, Flanger, Phaser, Tremolo, AutoPan, Delay, Stutter) have two live settings, `synced`
+  (a switch) and `note` (a choice of note lengths, `patch::notes::NOTES`); `sync = "1/8"` in
+  Luau sets both. Their knob in the block modal is one **timed** cell with `ms | ♪` (or `Hz | ♪`)
+  pills; in ♪ the knob steps through the notes. Macros drive `note` with note names.
+- **Choices and switches as params (2026-11-29):** a block setting can be a **choice** (a stepped
+  param with labels, `ParamSpec::options`) or a **toggle** (Off, On): live, saved, automatable
+  through macros, shown by label; they jump instead of gliding in the DSP. `freeze`, Stutter's
+  `active` and `synced` are toggles. The block modal's cells (`shell/choice.rs`): a **switch**
+  for toggles, **pills** for up to four options, a **select** (value ▾) for more, which opens a
+  **palette** of all options in the controls' column; an **LED** (read-only) on dynamics blocks
+  (Gate: Open; compressors, limiter, de-esser, dynamic EQ: working). Settings fixed at build time
+  (`patch::choices`: phase, lookahead, ping-pong, shapes, stages) use the same cells. Not yet:
+  these controls on patch surfaces (Luau components) and on the default surface.
 - **Blocks (2026-11-21):** one versatile compressor (detector, topology, ratio curve, program,
   link, saturation, lookahead; Compressor/FET/Opto/VariMu are presets), `lookahead` on Gate,
   DeEsser, Transient, `phase = "linear"` on EQs, filters and BandSplit

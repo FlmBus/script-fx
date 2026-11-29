@@ -383,23 +383,27 @@ pub enum BlockKind {
         detector_chain: Chain,
     },
     // ---------------------------------------------------------------- modulation
-    /// `sync` (all LFO/time blocks) = a note length in beats, overrides `rate`/`time`.
+    /// `synced` (a toggle) + `note` (an index into [`crate::notes::NOTES`]): all LFO/time blocks
+    /// can follow the host tempo instead of their `rate`/`time` (see [`crate::notes::synced`]).
     Chorus {
         rate: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         depth: ParamRef,
         mix: ParamRef,
     },
     Flanger {
         rate: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         depth: ParamRef,
         feedback: ParamRef,
         mix: ParamRef,
     },
     Phaser {
         rate: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         depth: ParamRef,
         feedback: ParamRef,
         freq: ParamRef,
@@ -411,7 +415,8 @@ pub enum BlockKind {
     /// phase is locked to the host's beat position.
     Tremolo {
         rate: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         phase_offset: ParamRef,
         depth: ParamRef,
         #[serde(default)]
@@ -419,7 +424,8 @@ pub enum BlockKind {
     },
     AutoPan {
         rate: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         phase_offset: ParamRef,
         depth: ParamRef,
         #[serde(default)]
@@ -429,7 +435,8 @@ pub enum BlockKind {
     /// Echo; `feedback_chain` processes every repeat (e.g. a filter or a crusher).
     Delay {
         time: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         feedback: ParamRef,
         mix: ParamRef,
         #[serde(default)]
@@ -461,7 +468,8 @@ pub enum BlockKind {
     Stutter {
         active: ParamRef,
         length: ParamRef,
-        sync: Option<f32>,
+        synced: ParamRef,
+        note: ParamRef,
         mix: ParamRef,
     },
     // ---------------------------------------------------------------- dynamics

@@ -428,6 +428,21 @@ impl Shell {
                     if let Some(id) = std::env::var("SCRIPTFX_DEV_SURFACE").ok().and_then(|k| viewport::SurfaceId::from_key(&k)) {
                         self.surface = id;
                     }
+                    // Dev aid: SCRIPTFX_DEV_BLOCK=<block id>[:<page>[:<select>]] opens that block's
+                    // modal on the chain surface (a page of its controls, a select's palette).
+                    if let Ok(spec) = std::env::var("SCRIPTFX_DEV_BLOCK") {
+                        let mut parts = spec.split(':');
+                        if let Some(id) = parts.next().filter(|s| !s.is_empty()) {
+                            if let Some(chain) = viewport::SurfaceId::from_key("chain") {
+                                self.surface = chain;
+                            }
+                            self.chain.open_modal(id.to_string(), now);
+                            if let Some(page) = parts.next().and_then(|p| p.parse().ok()) {
+                                self.chain.set_page(page);
+                            }
+                            self.chain.set_select(parts.next().and_then(|p| p.parse().ok()));
+                        }
+                    }
                     // Dev aid: SCRIPTFX_DEV_AUTOLISTEN=10 starts a 10 s listen right away.
                     if let Some(s) = std::env::var("SCRIPTFX_DEV_AUTOLISTEN").ok().and_then(|s| s.parse::<f32>().ok()) {
                         self.listen.seconds = s;
@@ -745,8 +760,18 @@ impl Shell {
                     self.chain.walk(forward, &cur.patch.chain, editor_height, self.now);
                 }
             }
-            Message::Chain(chain_surface::Message::Knob(i, e)) => self.param_knob(i, e, &params, &shared),
-            Message::Chain(chain_surface::Message::Choice(pick)) => self.session.set_choice(&params, pick),
+            Message::Chain(chain_surface::Message::Knob(i, e)) => {
+                // a pick from a select's palette closes it
+                if matches!(e, knob::KnobEvent::Step(_)) {
+                    self.chain.set_select(None);
+                }
+                self.param_knob(i, e, &params, &shared)
+            }
+            Message::Chain(chain_surface::Message::Choice(pick)) => {
+                self.chain.set_select(None);
+                self.session.set_choice(&params, pick)
+            }
+            Message::Chain(chain_surface::Message::Select(s)) => self.chain.set_select(s),
             Message::Chain(chain_surface::Message::Page(i)) => self.chain.set_page(i),
             Message::Entry(entry::Message::Edit(text)) => {
                 if let Some(e) = &mut self.entry {

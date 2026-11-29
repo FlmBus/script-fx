@@ -91,6 +91,7 @@ Without the plugin: `cargo run -p llm --example ask -- patches tape-glow "make i
 |---|---|
 | `SCRIPTFX_DEV_PATCH=<folder>` | a fresh instance loads this patch instead of starting empty |
 | `SCRIPTFX_DEV_SURFACE=chain` | start on that surface (`surface`, `chain`, `matrix`) |
+| `SCRIPTFX_DEV_BLOCK=echo:0:2` | open that block's modal on the chain surface (optionally a page of its controls, and the select at that place on it open) |
 | `SCRIPTFX_DEV_SHEET=chat\|controls\|settings\|library\|editor\|entry\|snapshots\|save` | open it at start (`editor`: LFO 1's, in the dock; `save`: the snapshot menu's name field) |
 | `SCRIPTFX_DEV_ZOOM_MS=2000` | slow down the chain → block modal zoom (default 280 ms) to look at it |
 | `SCRIPTFX_DEV_RESCALE=1.5` | set the UI scale 1 s after opening |

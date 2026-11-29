@@ -46,7 +46,7 @@ pub(crate) struct Args<'a> {
 impl Args<'_> {
     /// A setting: follows its param (every setting has one, defaults come from the prelude).
     pub fn p(&self, r: &ParamRef) -> P {
-        P::param(*r)
+        P::of(*r, self.params)
     }
     pub fn samples(&self, ms: f32) -> usize {
         (ms * 0.001 * self.sr).ceil() as usize

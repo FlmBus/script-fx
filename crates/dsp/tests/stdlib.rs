@@ -254,6 +254,20 @@ fn throw_delay_echoes_on_the_beat_and_darker_each_time() {
     assert!(b2 < b1 * 0.8, "repeat 3 ({b2:.4}) not darker than repeat 1 ({b1:.4})");
 }
 
+#[test]
+fn throw_delay_time_steps_through_note_lengths() {
+    let p = load("throw-delay");
+    let time = p.macro_index("time").unwrap();
+    assert!((p.macro_default(time) - 6.0 / 9.0).abs() < 1e-3, "starts on the quarter note: {}", p.macro_default(time));
+    // Time at its left end: a sixteenth, 125 ms at 120 BPM
+    let mut x = vec![[0.0; 2]; (SR * 0.5) as usize];
+    x[0] = [0.9, 0.9];
+    let y = run(&p, &[("throw", 1.0), ("time", 0.0), ("repeats", 0.0)], &x);
+    let peak = y.iter().enumerate().skip(100).max_by(|a, b| a.1[0].abs().max(a.1[1].abs()).total_cmp(&b.1[0].abs().max(b.1[1].abs()))).unwrap().0;
+    let ms = peak as f32 / SR * 1000.0;
+    assert!((ms - 125.0).abs() < 3.0, "first echo at {ms:.1} ms");
+}
+
 // ---------------------------------------------------------------- all of them
 
 #[test]

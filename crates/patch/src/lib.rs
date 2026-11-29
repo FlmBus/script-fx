@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 pub mod chain;
 pub mod choices;
 pub mod locale;
+pub mod notes;
 pub mod routes;
 pub mod runtime;
 
@@ -73,6 +74,19 @@ pub struct ParamSpec {
     /// turns smoothly; values snap.
     #[serde(default)]
     pub step: Option<f32>,
+    /// A **choice**: the value is an index into these labels (min 0, max n − 1, step 1). Shown
+    /// by label; `["Off", "On"]` is a toggle. Empty = a knob.
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+/// How the shell shows a param: as a knob, a switch or a choice among options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Knob,
+    Toggle,
+    /// A choice of this many options.
+    Choice(usize),
 }
 
 /// Knob travel → value: even steps (`lin`), or even ratios (`log`: frequencies, times; needs
@@ -138,8 +152,30 @@ impl ParamSpec {
             None => v,
         }
     }
-    /// `"6.0 dB"`, `"40%"`, `"4.0:1"`: a space only before units that start with a letter.
+    pub fn control(&self) -> Control {
+        match self.options.len() {
+            0 => Control::Knob,
+            2 if self.options[0] == "Off" && self.options[1] == "On" => Control::Toggle,
+            n => Control::Choice(n),
+        }
+    }
+
+    /// A choice's option at `plain` (rounded, clamped). `None` for a knob.
+    pub fn option(&self, plain: f32) -> Option<usize> {
+        (!self.options.is_empty()).then(|| (plain.round().max(0.0) as usize).min(self.options.len() - 1))
+    }
+
+    /// The normalized value of a choice's `k`-th option.
+    pub fn option_norm(&self, k: usize) -> f32 {
+        self.normalize(k as f32)
+    }
+
+    /// `"6.0 dB"`, `"40%"`, `"4.0:1"`: a space only before units that start with a letter; a
+    /// choice shows its option's label.
     pub fn display_plain(&self, plain: f32) -> String {
+        if let Some(k) = self.option(plain) {
+            return self.options[k].clone();
+        }
         let sep = if self.unit.starts_with(|c: char| c.is_alphabetic()) { " " } else { "" };
         format!("{:.*}{sep}{}", self.decimals, plain, self.unit)
     }
@@ -149,6 +185,17 @@ impl ParamSpec {
     /// Typed text → plain value in range: `"6"`, `"6 dB"`, `"-3,5"`, `"−12dB"`. `None` if there
     /// is no number.
     pub fn parse_plain(&self, text: &str) -> Option<f32> {
+        let t = text.trim();
+        if let Some(k) = self.options.iter().position(|o| o.eq_ignore_ascii_case(t)) {
+            return Some(k as f32);
+        }
+        if self.control() == Control::Toggle {
+            match t.to_ascii_lowercase().as_str() {
+                "1" | "on" | "yes" | "true" => return Some(1.0),
+                "0" | "off" | "no" | "false" => return Some(0.0),
+                _ => {}
+            }
+        }
         let v = parse_number(text)?;
         Some(self.snap(v.clamp(self.min.min(self.max), self.min.max(self.max))))
     }
@@ -1370,6 +1417,44 @@ mod tests {
     }
 
     #[test]
+    fn choices_and_toggles() {
+        let p = load(
+            "local d = Blocks.Delay.new('d', { synced = true, note = '1/16' })
+             local r = Blocks.Reverb.new('r', { freeze = true })
+             local m = Macro.new('t', 'Time'):drives(d.params.note, { from = '1/16', to = '1/2' })
+             return Patch.new('T', { chain = Chain.new { d, r }, macros = { m } })",
+        )
+        .unwrap();
+        let i = |id: &str| p.param_index(id).unwrap();
+        let note = &p.params[i("d.note")];
+        assert_eq!(note.control(), Control::Choice(notes::NOTES.len()));
+        assert_eq!(note.display_plain(note.default_plain()), "1/16");
+        assert_eq!(note.parse_plain("1/8."), Some(8.0));
+        assert_eq!(note.plain(1.0), 16.0, "the knob's right end: the shortest note");
+        let freeze = &p.params[i("r.freeze")];
+        assert_eq!((freeze.control(), freeze.default_plain()), (Control::Toggle, 1.0));
+        assert_eq!(freeze.parse_plain("off"), Some(0.0));
+        assert_eq!(p.params[i("d.synced")].default_plain(), 1.0);
+        // the macro steps from 1/16 (index 13) to 1/2 (index 4)
+        let mut values = Vec::new();
+        p.compute_params(&[1.0; crate::MACRO_SLOTS], &p.default_param_values(), &mut values);
+        assert_eq!(note.plain(values[i("d.note")]), 4.0);
+        // wrong names are errors that say what's allowed
+        let e = load("return Patch.new('T', { chain = Chain.new { Blocks.Delay.new('d', { note = '1/3' }) } })").err().unwrap().to_string();
+        assert!(e.contains("note must be one of") && e.contains("1/16T"), "{e}");
+        let e = load("return Patch.new('T', { chain = Chain.new { Blocks.Delay.new('d', { sync = '1/8', note = '1/4' }) } })").err().unwrap().to_string();
+        assert!(e.contains("either sync or synced/note"), "{e}");
+    }
+
+    #[test]
+    fn the_prelude_and_rust_have_the_same_notes() {
+        let p = load("return Patch.new('T', { chain = Chain.new { Blocks.Delay.new('d', {}) } })").unwrap();
+        let note = &p.params[p.param_index("d.note").unwrap()];
+        let ours: Vec<&str> = notes::NOTES.iter().map(|n| n.0).collect();
+        assert_eq!(note.options, ours);
+    }
+
+    #[test]
     fn notes_sync_and_curves_become_plain_data() {
         let p = load(
             "return Patch.new('T', { chain = Chain.new {
@@ -1385,10 +1470,15 @@ mod tests {
         let K::Resonator { notes, .. } = &p.chain[0].kind else { panic!() };
         let expect = [440.0, 138.59, 110.0, 58.27];
         assert!(notes.iter().zip(expect).all(|(a, b)| (a - b).abs() < 0.01), "{notes:?}");
-        let K::Delay { sync, .. } = &p.chain[1].kind else { panic!() };
-        assert_eq!(*sync, Some(0.75));
-        let K::Chorus { sync, .. } = &p.chain[2].kind else { panic!() };
-        assert!((sync.unwrap() - 2.0 / 3.0).abs() < 1e-6);
+        // `sync` becomes the two live settings: synced on, and the note
+        let sync = |synced: &chain::ParamRef, note: &chain::ParamRef| {
+            let (s, n) = (&p.params[synced.0], &p.params[note.0]);
+            (s.control(), notes::synced(s.default_plain(), n.default_plain()), n.display_plain(n.default_plain()))
+        };
+        let K::Delay { synced, note, .. } = &p.chain[1].kind else { panic!() };
+        assert_eq!(sync(synced, note), (Control::Toggle, Some(0.75), "1/8.".to_string()));
+        let K::Chorus { synced, note, .. } = &p.chain[2].kind else { panic!() };
+        assert_eq!(sync(synced, note).2, "1/4T");
         let K::Waveshaper { curve, .. } = &p.chain[3].kind else { panic!() };
         assert_eq!(curve.len(), 1025);
         assert!((curve[0] - 1.0).abs() < 1e-6 && curve[512].abs() < 1e-6);
