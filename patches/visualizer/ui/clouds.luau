@@ -1,7 +1,5 @@
 -- One band's cloud: a few overlapping blobs drifting on slow loops around (cx, cy) (fractions of
 -- the surface). The band's level (p.level, 0..1 = -60..0 dBFS) swells and brightens them.
-local fmt = string.format
-
 export type CloudProps = { color: string, cx: number, cy: number, radius: number, speed: number, seed: number }
 
 local Clouds = Component.define {

@@ -31,11 +31,15 @@ local macros = {
     :drives(dirt.params.wow, { from = 0, to = 40 }),
 }
 
+-- the echo steps back while the input is loud (how much: the route's amount, in the Matrix)
+local modulators: { ModulatorConfig } = { { id = "follow", attack_ms = 5, release_ms = 250 } }
+local assignments: { ModAssignment } = { { source = "follow", destination = echo.params.mix, amount = -1 } }
+
 return Patch.new("Throw Delay", {
   author = "FlmBus",
   chain = Chain.new { echo },
   macros = macros,
-  modulators = { { id = "follow", attack_ms = 5, release_ms = 250 } },
-  assignments = { { source = "follow", destination = echo.params.mix, amount = -1 } },
+  modulators = modulators,
+  assignments = assignments,
   theme = { colors = { accent = "#ffd166", bg = "#16130c", ink = "#fff6df" } },
 })

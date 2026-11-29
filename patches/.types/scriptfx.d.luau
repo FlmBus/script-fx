@@ -31,7 +31,9 @@ declare extern type Macro with
   name: string
   -- from/to: the param's plain value at macro 0 / 1 (default: param min / max; to < from inverts).
   -- curve "exp" = from * (to/from)^v (frequencies); needs non-zero from/to with the same sign.
-  function drives(self, param: Param, o: { from: number?, to: number?, curve: ("lin" | "exp")? }?): Macro
+  -- On a timed knob (a block's rate/time) from/to may be note lengths ("1/16"); on a choice,
+  -- option names.
+  function drives(self, param: Param, o: { from: (number | string)?, to: (number | string)?, curve: ("lin" | "exp")? }?): Macro
 end
 
 -- A chain block. Ids are unique per patch. Units: dB, Hz, ms, % (0..100).

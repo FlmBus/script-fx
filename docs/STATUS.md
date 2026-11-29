@@ -348,6 +348,11 @@ loads only safe data and shows a generic UI. See the research for the threat mod
 ## Backlog by area
 
 ### Shell / UI
+- **Escape closes the last thing opened** (Flemming, 2026-11-29): a stack of what is open (a
+  select's palette, a menu, the value entry, a sheet, the modulator editor, the block modal), each
+  Escape closes the top one. Today Escape closes the block modal even with a palette open in it.
+- Choice macros stay knobs in the dock (decided 2026-11-29): the host shows them as plain values
+  anyway, and a modulator on a picker wouldn't be intuitive.
 - **Serum-matched design mockup** (Flemming, 2026-11-21: todo). Come up with a design that tightly
   matches Serum's, as a mockup first (like the chain-editor mockup artifact): the drawer's
   modulator panels (LFO shape editor with grid and playhead, envelope/step views), source drag

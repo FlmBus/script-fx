@@ -20,7 +20,7 @@ local Switch = Component.define {
 local Pills = Component.define {
   name = "Pills", kind = "pills",
   render = function(p: Props<{ title: string }>)
-    local opts = p.options or {}
+    local opts: { string } = p.options or {}
     local n = math.max(1, #opts)
     local across = p.width >= p.height
     local out: { Part } = {}
@@ -86,7 +86,7 @@ local Cell = Component.define {
   end,
 }
 
-export type SurfaceProps = { time: Macro, div: Macro, freeze: Macro, echo_time: Param, echo_synced: Param, verb_freeze: Param, gate: MeteredBlock }
+export type SurfaceProps = { time: Macro, div: Macro, freeze: Macro, echo_time: Param, echo_synced: Param, verb_freeze: Param, gate: GateBlock }
 
 local Surface = Component.define {
   name = "Surface",
