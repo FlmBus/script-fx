@@ -99,6 +99,15 @@ local function note_index(beats)
   return best
 end
 
+-- A timed knob's plain value at a note (0-based index into NOTES, slowest first): the knob's
+-- travel holds every note, slower to the left (a time knob: longer to the right, so reversed).
+local function note_plain(prm, k)
+  local n = #NOTES
+  local t = if prm.rate then k / (n - 1) else (n - 1 - k) / (n - 1)
+  if prm.scale == "log" then return prm.min * (prm.max / prm.min) ^ t end
+  return prm.min + t * (prm.max - prm.min)
+end
+
 -- Samples a transfer curve (function or list) into a plain list for the DSP side.
 local CURVE_POINTS = 1025
 local function sample_curve(v, what, level)
@@ -270,7 +279,21 @@ function Macro:drives(param, o)
     fail(fmt("Macro '%s': drives() expects a Param, got %s", self.id, describe(param)), 2)
   end
   local what = fmt("Macro '%s' -> '%s'", self.id, param.id)
-  -- a choice's from/to may be option names: :drives(echo.params.note, { from = "1/16", to = "1/2" })
+  if param.fixed then
+    fail(what .. ": this switch can't be driven by a macro (like Serum's BPM switch, it only changes how a knob is read)", 2)
+  end
+  -- a timed knob's from/to may be note lengths: :drives(echo.params.time, { from = "1/16", to = "1/2" })
+  if param.timed then
+    o = table.clone(o or {})
+    for _, k in { "from", "to" } do
+      if type(o[k]) == "string" then
+        local i = table.find(NOTE_LABELS, o[k])
+        if not i then fail(fmt("%s: %s must be a number or one of %s, got %q", what, k, table.concat(NOTE_LABELS, ", "), o[k]), 2) end
+        o[k] = note_plain(param, i - 1)
+      end
+    end
+  end
+  -- a choice's from/to may be option names: :drives(verb.params.mode, { from = "Plate", to = "Hall" })
   if param.options then
     o = table.clone(o or {})
     for _, k in { "from", "to" } do
@@ -390,11 +413,15 @@ end
 local function toggle(name, default)
   return choice(name, { "Off", "On" }, default and "On" or "Off")
 end
--- The pair every tempo-capable block has: `synced` (follow the host tempo) and `note` (which
--- note length then). A patch writes `sync = "1/8."`; the block turns it into these two.
-local function sync_settings()
-  return toggle("synced", false), choice("note", NOTE_LABELS, "1/4")
+-- Every tempo-capable block's switch: `synced` (read its time or rate knob as note lengths,
+-- like Serum's BPM switch). Not automatable: no macro or modulator may move it (`fixed`).
+local function sync_setting()
+  local f = toggle("synced", false)
+  f.meta.fixed = true
+  return f
 end
+-- The names of the knob a `synced` switch re-reads, per block: the time or the rate.
+local TIMED = { "rate", "time", "length" }
 local function num(unit, log) return knob(unit, log) end
 local ratio = num(":1")
 
@@ -404,7 +431,7 @@ local function title(name) return (name:gsub("_", " "):gsub("^%l", string.upper)
 local function block_param(block_id, name, display, meta, value)
   return setmetatable({ id = block_id .. "." .. name, name = display, min = meta.min, max = meta.max,
                         default = value or meta.default, unit = meta.unit, decimals = meta.decimals,
-                        scale = meta.scale, step = meta.step, options = meta.options,
+                        scale = meta.scale, step = meta.step, options = meta.options, fixed = meta.fixed,
                         __ref = "param." .. block_id .. "." .. name }, Param)
 end
 
@@ -412,6 +439,9 @@ end
 -- Metered blocks can be a UI component's `source` (their __ref is "meter.<id>").
 -- Every block also takes `oversampling` (1, 2, 4, 8): it and everything inside
 -- it runs at that multiple of the rate (default: automatic for nonlinear blocks).
+-- Did the patch give the timed knob a start value next to `sync`? (`o` is the original options.)
+local function b_given_time(o, name, _) return o.__given ~= nil and o.__given[name] == true end
+
 local function define(name, kind, fields, check, metered)
   fields = table.clone(fields)
   fields[#fields + 1] = "oversampling:oversampling"
@@ -421,15 +451,19 @@ local function define(name, kind, fields, check, metered)
     check_id(fmt("Blocks.%s.new", name), id, 2)
     local what = fmt("Blocks.%s '%s'", name, id)
     o = options(what, o, fields, 2)
+    local given = {}
+    for k in pairs(o) do given[k] = true end
     local msg = check and check(o)
     if msg then fail(what .. ": " .. msg, 2) end
     -- Plain data for the DSP side (curves sampled, notes in Hz, settings as Params).
     o = table.clone(o)
     -- `sync = "1/8."` is the patch's way to say synced + that note
+    local sync_note = nil
     if o.sync ~= nil then
-      if o.synced ~= nil or o.note ~= nil then fail(what .. ": give either sync or synced/note", 2) end
-      o.synced, o.note, o.sync = 1, note_index(sync_beats(o.sync)), nil
+      if o.synced ~= nil then fail(what .. ": give either sync or synced", 2) end
+      sync_note, o.synced, o.sync = note_index(sync_beats(o.sync)), 1, nil
     end
+    o.__given = given
     local params = {}
     for _, f in ipairs(fields) do
       local v = o[f.name]
@@ -474,6 +508,20 @@ local function define(name, kind, fields, check, metered)
           o[f.name] = hzs
         elseif f.kind == "sync" then
           o[f.name] = sync_beats(v)
+        end
+      end
+    end
+    if params.synced then
+      for _, name in TIMED do
+        local prm = params[name]
+        if prm then
+          prm.timed = { synced = params.synced.id, rate = prm.unit == "Hz" }
+          prm.rate = prm.unit == "Hz"
+          if sync_note then
+            if b_given_time(o, name, sync_note) then fail(what .. ": give either sync or " .. name, 2) end
+            prm.default = note_plain(prm, sync_note)
+          end
+          break
         end
       end
     end
@@ -573,23 +621,23 @@ define("DynamicEq", "dynamic_eq", { hz("freq", 20, 20000, 1000), num("")("q", 0.
                                     ratio("ratio", 1, 20, 3), dB("range", 0, 24, 12), ms("attack", 0.1, 200, 5),
                                     ms("release", 5, 2000, 100), "mode:cut|boost", "detector_chain:chain" }, nil, true)
 
-local synced_field, note_field = sync_settings()
+local synced_field = sync_setting()
 -- Modulation (sync overrides rate: the LFO cycle is that note length at the host tempo)
-define("Chorus", "chorus", { hz("rate", 0.01, 20, 0.8), "sync:sync", synced_field, note_field, pct("depth", 0, 100, 50), pct("mix", 0, 100, 50) })
-define("Flanger", "flanger", { hz("rate", 0.01, 20, 0.3), "sync:sync", synced_field, note_field, pct("depth", 0, 100, 70), pct("feedback", -99, 99, 50),
+define("Chorus", "chorus", { hz("rate", 0.01, 20, 0.8), "sync:sync", synced_field, pct("depth", 0, 100, 50), pct("mix", 0, 100, 50) })
+define("Flanger", "flanger", { hz("rate", 0.01, 20, 0.3), "sync:sync", synced_field, pct("depth", 0, 100, 70), pct("feedback", -99, 99, 50),
                                pct("mix", 0, 100, 50) })
-define("Phaser", "phaser", { hz("rate", 0.01, 20, 0.5), "sync:sync", synced_field, note_field, pct("depth", 0, 100, 70), pct("feedback", -99, 99, 30),
+define("Phaser", "phaser", { hz("rate", 0.01, 20, 0.5), "sync:sync", synced_field, pct("depth", 0, 100, 70), pct("feedback", -99, 99, 30),
                              hz("freq", 50, 10000, 800), "stages:integer", pct("mix", 0, 100, 50) }, function(o)
   if o.stages and (o.stages < 2 or o.stages > 12 or o.stages % 2 ~= 0) then return "stages must be 2, 4, ..., 12" end
 end)
 -- phase_offset: LFO phase shift in degrees (synced + host playing: relative to the host's beat grid)
-define("Tremolo", "tremolo", { hz("rate", 0.01, 20, 5), "sync:sync", synced_field, note_field, num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
+define("Tremolo", "tremolo", { hz("rate", 0.01, 20, 5), "sync:sync", synced_field, num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
                                pct("depth", 0, 100, 50), "shape:sine|triangle|square" })
-define("AutoPan", "auto_pan", { hz("rate", 0.01, 20, 1), "sync:sync", synced_field, note_field, num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
+define("AutoPan", "auto_pan", { hz("rate", 0.01, 20, 1), "sync:sync", synced_field, num("°")("phase_offset", 0, 360, 0, { decimals = 0 }),
                                 pct("depth", 0, 100, 100), "shape:sine|triangle|square" })
 
 -- Space
-define("Delay", "delay", { ms("time", 1, 4000, 375), "sync:sync", synced_field, note_field, pct("feedback", 0, 100, 35), pct("mix", 0, 100, 30),
+define("Delay", "delay", { ms("time", 1, 4000, 375), "sync:sync", synced_field, pct("feedback", 0, 100, 35), pct("mix", 0, 100, 30),
                            "pingpong:boolean", "feedback_chain:chain" })
 -- freeze: > 0.5 = infinite sustain (a switch; drive it with a macro)
 define("Reverb", "reverb", reverb({ toggle("freeze", false) }))
@@ -604,7 +652,7 @@ define("Granular", "granular", { ms("grain", 5, 500, 80), num("/s", true)("densi
                                  pct("width", 0, 200, 100), pct("mix", 0, 100, 50) })
 
 -- Rhythm (active: > 0.5 = repeating; drive it with a macro)
-define("Stutter", "stutter", { toggle("active", false), ms("length", 10, 2000, 125), "sync:sync", synced_field, note_field,
+define("Stutter", "stutter", { toggle("active", false), ms("length", 10, 2000, 125), "sync:sync", synced_field,
                                pct("mix", 0, 100, 100) })
 
 -- Dynamics (`detector_chain` on the compressors, Transient, Gate, DeEsser, DynamicEq: the detector
@@ -807,6 +855,9 @@ local function check_assignments(list, what, level)
     if not is(dst, Param) and not is(dst, Macro) then
       fail(fmt("%s: 'destination' must be a Param or Macro, got %s", awhat, describe(dst)), level + 1)
     end
+    if is(dst, Param) and dst.fixed then
+      fail(fmt("%s: '%s' is a switch nothing may modulate (like Serum's BPM switch)", awhat, dst.id), level + 1)
+    end
     out[#out + 1] = {
       source = a.source,
       destination = dst,
@@ -865,7 +916,7 @@ return function(p)
       index[prm] = #params
       params[#params + 1] = { id = prm.id, name = prm.name, min = prm.min, max = prm.max,
                               default = prm.default, unit = prm.unit, decimals = prm.decimals, scale = prm.scale,
-                              step = prm.step, options = prm.options }
+                              step = prm.step, options = prm.options, fixed = prm.fixed, timed = prm.timed }
     end
     return index[prm]
   end

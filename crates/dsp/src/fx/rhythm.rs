@@ -2,7 +2,7 @@
 
 use patch::chain::BlockKind;
 
-use super::{Args, Fx, Line, Smooth, mix, pct, time_ms};
+use super::{Args, Fx, Line, Smooth, Timed, mix, pct, time_ms};
 use crate::{Ctx, Frame, P};
 
 /// Longest slice, ms.
@@ -12,11 +12,9 @@ const FADE_MS: f32 = 2.0;
 
 pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
     match kind {
-        BlockKind::Stutter { active, length, synced, note, mix } => Box::new(Stutter {
+        BlockKind::Stutter { active, length, synced, mix } => Box::new(Stutter {
             active: a.p(active),
-            length: a.p(length),
-            synced: a.p(synced),
-            note: a.p(note),
+            length: a.timed(length, synced),
             mix: a.p(mix),
             lines: [Line::new(a.samples(SLICE_MAX_MS)), Line::new(a.samples(SLICE_MAX_MS))],
             on: false,
@@ -32,9 +30,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
 /// while it repeats (so the slice stays put without copying it anywhere).
 struct Stutter {
     active: P,
-    length: P,
-    synced: P,
-    note: P,
+    length: Timed,
     mix: P,
     lines: [Line; 2],
     on: bool,
@@ -47,7 +43,7 @@ impl Fx for Stutter {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
         let want = self.active.update(ctx) > 0.5;
         let fade = (FADE_MS * 0.001 * ctx.sr).max(1.0);
-        let ms = time_ms(self.length.update(ctx), patch::notes::synced(self.synced.update(ctx), self.note.update(ctx)), ctx.tempo).clamp(5.0, SLICE_MAX_MS);
+        let ms = { let (ms, sync) = self.length.read(ctx); time_ms(ms, sync, ctx.tempo) }.clamp(5.0, SLICE_MAX_MS);
         let len = ((ms * 0.001 * ctx.sr) as usize).clamp(2 * fade as usize + 1, self.lines[0].max_delay() as usize);
         let wet = pct(self.mix.update(ctx));
         for f in frames {

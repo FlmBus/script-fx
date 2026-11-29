@@ -170,11 +170,9 @@ struct Node {
     state: Table,
     kind: Option<String>,
     bind: Option<String>,
-    /// A timed knob: while `synced` (a switch) is on, the knob is bound to `note` instead.
+    /// A timed knob: its block's `synced` switch (the component gets `p.synced`; the knob's
+    /// value text is then a note length, the bind stays).
     synced: Option<String>,
-    note: Option<String>,
-    /// What the control drives this frame (`bind`, or `note` while synced).
-    eff_bind: Option<String>,
     source: Option<String>,
     series: Option<String>,
     animated: bool,
@@ -312,8 +310,6 @@ impl Ui {
             kind: None,
             bind: None,
             synced: None,
-            note: None,
-            eff_bind: None,
             source: None,
             series: None,
             animated: false,
@@ -349,7 +345,6 @@ impl Ui {
         n.kind = n.def.get::<Option<String>>("kind").ok().flatten();
         n.bind = reference(&props, "bind");
         n.synced = reference(&props, "synced");
-        n.note = reference(&props, "note");
         n.source = reference(&props, "source");
         n.series = props.get::<Option<String>>("series").ok().flatten();
         n.animated = n.def.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false)
@@ -381,11 +376,7 @@ impl Ui {
         n.abs = Rect { x: parent.x + n.local.x, y: parent.y + n.local.y, w: n.local.w, h: n.local.h };
 
         let synced = n.synced.as_deref().map(|s| (inputs.bound)(s).is_some_and(|b| b.value > 0.5));
-        n.eff_bind = match synced {
-            Some(true) => n.note.clone().or(n.bind.clone()),
-            _ => n.bind.clone(),
-        };
-        let bound = n.eff_bind.as_deref().and_then(|b| (inputs.bound)(b));
+        let bound = n.bind.as_deref().and_then(|b| (inputs.bound)(b));
         let interactive = n.kind.is_some();
         let hover = interactive && inputs.hover == Some(n.id);
         let active = interactive && inputs.active == Some(n.id);
@@ -676,7 +667,7 @@ impl Ui {
             }
             match &n.kind {
                 Some(k) if n.abs.contains(x, y) => {
-                    Some(Hit { id: n.id, kind: k.clone(), bind: n.eff_bind.clone(), rect: n.abs })
+                    Some(Hit { id: n.id, kind: k.clone(), bind: n.bind.clone(), rect: n.abs })
                 }
                 _ => None,
             }

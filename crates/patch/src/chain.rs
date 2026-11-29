@@ -383,19 +383,17 @@ pub enum BlockKind {
         detector_chain: Chain,
     },
     // ---------------------------------------------------------------- modulation
-    /// `synced` (a toggle) + `note` (an index into [`crate::notes::NOTES`]): all LFO/time blocks
-    /// can follow the host tempo instead of their `rate`/`time` (see [`crate::notes::synced`]).
+    /// `synced` (a switch, not automatable): all LFO/time blocks can read their `rate`/`time`/
+    /// `length` knob as note lengths at the host tempo ([`crate::Timed`]).
     Chorus {
         rate: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         depth: ParamRef,
         mix: ParamRef,
     },
     Flanger {
         rate: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         depth: ParamRef,
         feedback: ParamRef,
         mix: ParamRef,
@@ -403,7 +401,6 @@ pub enum BlockKind {
     Phaser {
         rate: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         depth: ParamRef,
         feedback: ParamRef,
         freq: ParamRef,
@@ -416,7 +413,6 @@ pub enum BlockKind {
     Tremolo {
         rate: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         phase_offset: ParamRef,
         depth: ParamRef,
         #[serde(default)]
@@ -425,7 +421,6 @@ pub enum BlockKind {
     AutoPan {
         rate: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         phase_offset: ParamRef,
         depth: ParamRef,
         #[serde(default)]
@@ -436,7 +431,6 @@ pub enum BlockKind {
     Delay {
         time: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         feedback: ParamRef,
         mix: ParamRef,
         #[serde(default)]
@@ -469,7 +463,6 @@ pub enum BlockKind {
         active: ParamRef,
         length: ParamRef,
         synced: ParamRef,
-        note: ParamRef,
         mix: ParamRef,
     },
     // ---------------------------------------------------------------- dynamics

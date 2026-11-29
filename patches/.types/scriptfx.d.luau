@@ -130,22 +130,22 @@ declare extern type DynamicEqBlock extends MeteredBlock with
   params: { freq: Param, q: Param, threshold: Param, ratio: Param, range: Param, attack: Param, release: Param }
 end
 declare extern type ChorusBlock extends Block with
-  params: { rate: Param, depth: Param, mix: Param, synced: Param, note: Param }
+  params: { rate: Param, depth: Param, mix: Param, synced: Param }
 end
 declare extern type FlangerBlock extends Block with
-  params: { rate: Param, depth: Param, feedback: Param, mix: Param, synced: Param, note: Param }
+  params: { rate: Param, depth: Param, feedback: Param, mix: Param, synced: Param }
 end
 declare extern type PhaserBlock extends Block with
-  params: { rate: Param, depth: Param, feedback: Param, freq: Param, mix: Param, synced: Param, note: Param }
+  params: { rate: Param, depth: Param, feedback: Param, freq: Param, mix: Param, synced: Param }
 end
 declare extern type TremoloBlock extends Block with
-  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param, note: Param }
+  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param }
 end
 declare extern type AutoPanBlock extends Block with
-  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param, note: Param }
+  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param }
 end
 declare extern type DelayBlock extends Block with
-  params: { time: Param, feedback: Param, mix: Param, synced: Param, note: Param }
+  params: { time: Param, feedback: Param, mix: Param, synced: Param }
 end
 declare extern type ReverbBlock extends Block with
   params: { size: Param, decay: Param, damping: Param, predelay: Param, width: Param, mix: Param, freeze: Param }
@@ -160,7 +160,7 @@ declare extern type GranularBlock extends Block with
   params: { grain: Param, density: Param, spread: Param, pitch: Param, jitter: Param, reverse: Param, width: Param, mix: Param }
 end
 declare extern type StutterBlock extends Block with
-  params: { active: Param, length: Param, mix: Param, synced: Param, note: Param }
+  params: { active: Param, length: Param, mix: Param, synced: Param }
 end
 export type CompParams = {
   threshold: Param, ratio: Param, attack: Param, release: Param, knee: Param, makeup: Param, mix: Param,
@@ -230,9 +230,6 @@ end
 export type Setting = number
 -- A switch's start value (a knob with two options, Off and On: automatable, a macro flips it)
 export type Toggle = boolean | number
--- The note lengths a synced time or rate offers (a block's `note`), slowest first
-export type Note = "4 bars" | "2 bars" | "1 bar" | "1/2." | "1/2" | "1/4." | "1/2T" | "1/4" | "1/8." | "1/4T" | "1/8"
-  | "1/16." | "1/8T" | "1/16" | "1/16T" | "1/32" | "1/64"
 export type Sync = string                                                        -- "1/8", "1/8.", "1/16t", "1/1"
 export type LfoShape = "sine" | "triangle" | "square"
 
@@ -271,11 +268,12 @@ declare Chain: {
 -- Utility, EQ, Filter, Dynamics, Distortion, Modulation, Space, Pitch, Rhythm, Routing.
 -- (Search by category, e.g. "Routing ·".) Percent settings are 0..100 unless noted.
 -- `sync` (LFO and time blocks): a note length at the host tempo ("1/4", "1/8." dotted,
--- "1/16t" triplet, "2/1" two bars); overrides `rate` / `time` / `length`. It is shorthand for the
--- block's two live settings: `synced` (a switch: follow the tempo) and `note` (which note length,
--- one of `Note`). Both are params like any knob: `block.params.note` can be driven by a macro with
--- note names, `:drives(echo.params.note, { from = "1/16", to = "1/2" })`, and the block's knob
--- shows `ms | ♪` pills. Switches (`freeze`, `active`, `synced`) take true/false.
+-- "1/16t" triplet, "2/1" two bars). Like Serum's BPM switch: the block's `synced` switch turns
+-- on and its `rate` / `time` / `length` knob is read as note lengths (slower to the left; the knob
+-- starts at that note). The knob stays the one thing macros, modulators and automation move, in
+-- both modes; `synced` itself can't be driven by anything (only clicked). A macro's range on a
+-- timed knob may be given in notes: `:drives(echo.params.time, { from = "1/16", to = "1/2" })`.
+-- Switches (`freeze`, `active`, `synced`) take true/false.
 --
 -- `detector_chain` (compressors, Transient, Gate, DeEsser, DynamicEq): an internal sidechain. The
 -- detector hears the input through this Chain instead of the input itself (a HighPass so the bass
@@ -364,24 +362,24 @@ declare Blocks: {
   DynamicEq: { new: (id: string, o: { freq: Setting?, q: Setting?, threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, release: Setting?, mode: ("cut" | "boost")?, detector_chain: Chain?, oversampling: number? }) -> DynamicEqBlock },
 
   --- Modulation · chorus: rate Hz (default 0.8) or sync, depth % (default 50), mix % (default 50)
-  Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
+  Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
   --- Modulation · flanger: rate Hz (default 0.3) or sync, depth % (default 70), feedback % -99..99
   --- (default 50), mix % (default 50)
-  Flanger: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, depth: Setting?, feedback: Setting?, mix: Setting?, oversampling: number? }?) -> FlangerBlock },
+  Flanger: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, depth: Setting?, feedback: Setting?, mix: Setting?, oversampling: number? }?) -> FlangerBlock },
   --- Modulation · phaser: rate Hz (default 0.5) or sync, depth % (default 70), feedback % -99..99
   --- (default 30), freq = sweep center Hz (default 800), stages 2..12 even (default 6), mix % (default 50)
-  Phaser: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, depth: Setting?, feedback: Setting?, freq: Setting?, stages: number?, mix: Setting?, oversampling: number? }?) -> PhaserBlock },
+  Phaser: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, depth: Setting?, feedback: Setting?, freq: Setting?, stages: number?, mix: Setting?, oversampling: number? }?) -> PhaserBlock },
   --- Modulation · tremolo (volume LFO): rate Hz (default 5) or sync, depth % (default 50), shape,
   --- phase_offset = LFO phase shift in degrees (default 0). Synced + host playing: locked to the beat
   --- grid (a "1/4" square tremolo is loud on the first half of every beat; phase_offset 180 flips it)
-  Tremolo: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> TremoloBlock },
+  Tremolo: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> TremoloBlock },
   --- Modulation · auto-pan (balance LFO): rate Hz (default 1) or sync, depth % (default 100), shape,
   --- phase_offset in degrees (default 0; synced + host playing: locked to the beat grid, like Tremolo)
-  AutoPan: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, note: Note?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> AutoPanBlock },
+  AutoPan: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> AutoPanBlock },
 
   --- Space · echo: time ms (1..4000, default 375) or sync, feedback % (default 35), mix % (default 30),
   --- pingpong (bounce L/R); feedback_chain processes every repeat (e.g. a filter, a crusher, a pitch shift)
-  Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, synced: Toggle?, note: Note?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
+  Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, synced: Toggle?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
   --- Space · reverb (8-line feedback delay network): size % (default 50), decay s (RT60, default 2),
   --- damping % (default 50), predelay ms (default 0), width % (default 100), mix % (default 30),
   --- freeze (a switch: infinite sustain, no new input)
@@ -400,7 +398,7 @@ declare Blocks: {
 
   --- Rhythm · stutter / beat repeat: while `active` is on (a switch; drive it with a macro), the slice of
   --- length ms (default 125) or sync that started then repeats; mix % (default 100)
-  Stutter: { new: (id: string, o: { active: Toggle?, length: Setting?, sync: Sync?, synced: Toggle?, note: Note?, mix: Setting?, oversampling: number? }) -> StutterBlock },
+  Stutter: { new: (id: string, o: { active: Toggle?, length: Setting?, sync: Sync?, synced: Toggle?, mix: Setting?, oversampling: number? }) -> StutterBlock },
 
   --- Dynamics · versatile compressor, every behaviour a knob (detector, topology, ratio curve, program-
   --- dependent release, link, saturation, lookahead); defaults: clean feed-forward, peak, 2:1, 5/100 ms,
@@ -530,10 +528,9 @@ export type Common = {
   x: number?, y: number?,                      -- position relative to the parent
   w: number?, h: number?,                      -- size; default: the definition's size, else the parent's
   bind: Bindable?,
-  -- a timed knob: give the block's `synced` and `note` too; while synced is on, the knob turns
-  -- the note (p.value / p.display / p.options are the note's) and p.synced is true
+  -- a timed knob: give its block's `synced` switch too: p.synced says whether the knob is read
+  -- as note lengths now (p.display is then the note)
   synced: Param?,
-  note: Param?,
   source: Source?,
   series: string?,                             -- p.series (number list), e.g. "spectrum"
   animated: boolean?,                          -- re-render every frame (p.time)
@@ -548,7 +545,7 @@ export type Inputs = {
   value: number?, display: string?, locked: boolean?, -- from bind (value: what the control edits, before modulation)
   heard: number?,                                     -- bind's value after macros and modulators move it (0..1): what an LED or meter shows
   options: { string }?, choice: number?,              -- bind is a choice (a choice/switch param, or a macro stepping one): its options and the picked one (1-based)
-  synced: boolean?,                                   -- a timed knob (`synced` given): following the tempo
+  synced: boolean?,                                   -- a timed knob (`synced` given): read as note lengths now
   level: number?,                                     -- from source
   series: { number }?,
   time: number?,                                      -- seconds (only when animated)

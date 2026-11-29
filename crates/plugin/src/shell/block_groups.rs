@@ -8,8 +8,9 @@
 //! declaration doesn't name goes to its last group, so a new knob never disappears.
 //!
 //! Two kinds of cell aren't one param each: a **timed** knob (a rate, time or length that can
-//! follow the host tempo) takes in the block's `synced` and `note` settings and switches between
-//! them with pills (`ms | ♪`); a dynamics block gets an **LED** that says when it is working.
+//! follow the host tempo) takes in the block's `synced` switch as its pills (`ms | ♪`, like
+//! Serum's BPM switch: the knob stays, it is read as note lengths); a dynamics block gets an
+//! **LED** that says when it is working.
 
 use patch::chain::BlockKind;
 use patch::{BlockSpec, Choice, Patch};
@@ -22,8 +23,8 @@ pub const PAGE: usize = 8;
 pub enum Item {
     /// A param: a knob, or a toggle / choice (by its `ParamSpec::control`).
     Param(usize),
-    /// A time or rate that can follow the tempo: the knob, its `synced` switch and its `note`.
-    Timed { value: usize, synced: usize, note: usize },
+    /// A time or rate that can follow the tempo: the knob and its block's `synced` switch.
+    Timed { value: usize, synced: usize },
     /// A setting fixed when the graph is built (`patch::choices`).
     Choice(Choice),
     /// Read-only: lit while the block's meter says it is working.
@@ -67,19 +68,16 @@ pub fn groups(patch: &Patch, block: &BlockSpec) -> Vec<Group> {
         .iter()
         .map(|r| (patch.params[r.0].id.strip_prefix(&prefix).unwrap_or(&patch.params[r.0].id).to_string(), Item::Param(r.0)))
         .collect();
-    // A rate/time/length with `synced` and `note`: one timed cell, under the knob's name.
+    // A rate/time/length with its block's `synced` switch: one timed cell, under the knob's name.
     let find = |name: &str| controls.iter().position(|(n, _)| n == name);
-    if let (Some(s), Some(n)) = (find("synced"), find("note")) {
+    if let Some(s) = find("synced") {
         let param = |k: usize| match controls[k].1 {
             Item::Param(i) => i,
             _ => unreachable!(),
         };
         if let Some(t) = TIMED.iter().find_map(|t| find(t)) {
-            let item = Item::Timed { value: param(t), synced: param(s), note: param(n) };
-            controls[t].1 = item;
-            let (s, n) = (s.max(n), s.min(n));
+            controls[t].1 = Item::Timed { value: param(t), synced: param(s) };
             controls.remove(s);
-            controls.remove(n);
         }
     }
     controls.extend(block.kind.choices().into_iter().map(|c| (c.name.to_string(), Item::Choice(c))));
@@ -159,7 +157,7 @@ mod tests {
                 for i in &g.items {
                     match i {
                         Item::Param(k) => params.push(*k),
-                        Item::Timed { value, synced, note } => params.extend([*value, *synced, *note]),
+                        Item::Timed { value, synced } => params.extend([*value, *synced]),
                         Item::Choice(c) => choices.push(c.name),
                         Item::Led { .. } => {}
                     }

@@ -4,24 +4,20 @@
 
 use patch::chain::{BlockKind, LfoShape};
 
-use super::{Args, Fx, Lfo, Line, Smooth, mix, pct, rate_hz, wave};
+use super::{Args, Fx, Lfo, Line, Smooth, Timed, mix, pct, rate_hz, wave};
 use crate::{Ctx, Frame, P};
 
 pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
     match kind {
-        BlockKind::Chorus { rate, synced, note, depth, mix } => Box::new(Chorus {
-            rate: a.p(rate),
-            synced: a.p(synced),
-            note: a.p(note),
+        BlockKind::Chorus { rate, synced, depth, mix } => Box::new(Chorus {
+            rate: a.timed(rate, synced),
             depth: a.p(depth),
             mix: a.p(mix),
             lfo: Lfo::default(),
             lines: [Line::new(a.samples(30.0)), Line::new(a.samples(30.0))],
         }),
-        BlockKind::Flanger { rate, synced, note, depth, feedback, mix } => Box::new(Flanger {
-            rate: a.p(rate),
-            synced: a.p(synced),
-            note: a.p(note),
+        BlockKind::Flanger { rate, synced, depth, feedback, mix } => Box::new(Flanger {
+            rate: a.timed(rate, synced),
             depth: a.p(depth),
             feedback: a.p(feedback),
             mix: a.p(mix),
@@ -29,10 +25,8 @@ pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
             lines: [Line::new(a.samples(10.0)), Line::new(a.samples(10.0))],
             last: [0.0; 2],
         }),
-        BlockKind::Phaser { rate, synced, note, depth, feedback, freq, stages, mix } => Box::new(Phaser {
-            rate: a.p(rate),
-            synced: a.p(synced),
-            note: a.p(note),
+        BlockKind::Phaser { rate, synced, depth, feedback, freq, stages, mix } => Box::new(Phaser {
+            rate: a.timed(rate, synced),
             depth: a.p(depth),
             feedback: a.p(feedback),
             freq: a.p(freq),
@@ -42,20 +36,16 @@ pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
             z: [[0.0; 12]; 2],
             last: [0.0; 2],
         }),
-        BlockKind::Tremolo { rate, synced, note, phase_offset, depth, shape } => Box::new(Tremolo {
-            rate: a.p(rate),
-            synced: a.p(synced),
-            note: a.p(note),
+        BlockKind::Tremolo { rate, synced, phase_offset, depth, shape } => Box::new(Tremolo {
+            rate: a.timed(rate, synced),
             phase_offset: a.p(phase_offset),
             depth: a.p(depth),
             shape: *shape,
             lfo: Lfo::default(),
             gain: Smooth::new(1.0, 1.0, a.sr),
         }),
-        BlockKind::AutoPan { rate, synced, note, phase_offset, depth, shape } => Box::new(AutoPan {
-            rate: a.p(rate),
-            synced: a.p(synced),
-            note: a.p(note),
+        BlockKind::AutoPan { rate, synced, phase_offset, depth, shape } => Box::new(AutoPan {
+            rate: a.timed(rate, synced),
             phase_offset: a.p(phase_offset),
             depth: a.p(depth),
             shape: *shape,
@@ -68,9 +58,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
 
 /// Two voices per channel at opposite LFO phases, around a 12 ms delay (±4 ms).
 struct Chorus {
-    rate: P,
-    synced: P,
-    note: P,
+    rate: Timed,
     depth: P,
     mix: P,
     lfo: Lfo,
@@ -79,8 +67,8 @@ struct Chorus {
 
 impl Fx for Chorus {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
-        let sync = patch::notes::synced(self.synced.update(ctx), self.note.update(ctx));
-        let hz = rate_hz(self.rate.update(ctx), sync, ctx.tempo);
+        let (rate, sync) = self.rate.read(ctx);
+        let hz = rate_hz(rate, sync, ctx.tempo);
         let swing = pct(self.depth.update(ctx)) * 0.004 * ctx.sr;
         let base = 0.012 * ctx.sr;
         let wet = pct(self.mix.update(ctx));
@@ -100,9 +88,7 @@ impl Fx for Chorus {
 
 /// 0.3..(0.3 + 5 × depth) ms swept delay with feedback.
 struct Flanger {
-    rate: P,
-    synced: P,
-    note: P,
+    rate: Timed,
     depth: P,
     feedback: P,
     mix: P,
@@ -113,8 +99,8 @@ struct Flanger {
 
 impl Fx for Flanger {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
-        let sync = patch::notes::synced(self.synced.update(ctx), self.note.update(ctx));
-        let hz = rate_hz(self.rate.update(ctx), sync, ctx.tempo);
+        let (rate, sync) = self.rate.read(ctx);
+        let hz = rate_hz(rate, sync, ctx.tempo);
         let min = 0.0003 * ctx.sr;
         let span = pct(self.depth.update(ctx)) * 0.005 * ctx.sr;
         let fb = (self.feedback.update(ctx) / 100.0).clamp(-0.99, 0.99);
@@ -134,9 +120,7 @@ impl Fx for Flanger {
 
 /// First-order allpass stages swept ±2 octaves (× depth) around `freq`.
 struct Phaser {
-    rate: P,
-    synced: P,
-    note: P,
+    rate: Timed,
     depth: P,
     feedback: P,
     freq: P,
@@ -149,8 +133,8 @@ struct Phaser {
 
 impl Fx for Phaser {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
-        let sync = patch::notes::synced(self.synced.update(ctx), self.note.update(ctx));
-        let hz = rate_hz(self.rate.update(ctx), sync, ctx.tempo);
+        let (rate, sync) = self.rate.read(ctx);
+        let hz = rate_hz(rate, sync, ctx.tempo);
         let depth = pct(self.depth.update(ctx)) * 2.0;
         let fb = (self.feedback.update(ctx) / 100.0).clamp(-0.99, 0.99);
         let center = self.freq.update(ctx).clamp(20.0, ctx.sr * 0.2);
@@ -202,9 +186,7 @@ fn grid_phase(lfo: &mut Lfo, hz: f32, sync: Option<f32>, offset: f32, i: usize, 
 }
 
 struct Tremolo {
-    rate: P,
-    synced: P,
-    note: P,
+    rate: Timed,
     /// Degrees.
     phase_offset: P,
     depth: P,
@@ -216,8 +198,8 @@ struct Tremolo {
 
 impl Fx for Tremolo {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
-        let sync = patch::notes::synced(self.synced.update(ctx), self.note.update(ctx));
-        let hz = rate_hz(self.rate.update(ctx), sync, ctx.tempo);
+        let (rate, sync) = self.rate.read(ctx);
+        let hz = rate_hz(rate, sync, ctx.tempo);
         let offset = self.phase_offset.update(ctx) / 360.0;
         let depth = pct(self.depth.update(ctx));
         for (i, f) in frames.iter_mut().enumerate() {
@@ -230,9 +212,7 @@ impl Fx for Tremolo {
 }
 
 struct AutoPan {
-    rate: P,
-    synced: P,
-    note: P,
+    rate: Timed,
     /// Degrees.
     phase_offset: P,
     depth: P,
@@ -243,8 +223,8 @@ struct AutoPan {
 
 impl Fx for AutoPan {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
-        let sync = patch::notes::synced(self.synced.update(ctx), self.note.update(ctx));
-        let hz = rate_hz(self.rate.update(ctx), sync, ctx.tempo);
+        let (rate, sync) = self.rate.read(ctx);
+        let hz = rate_hz(rate, sync, ctx.tempo);
         let offset = self.phase_offset.update(ctx) / 360.0;
         let depth = pct(self.depth.update(ctx));
         for (i, f) in frames.iter_mut().enumerate() {

@@ -193,12 +193,10 @@ function Component.define(def)
       error(string.format("%s.new: 'bind' must be a Macro or Param, got %s", name,
         type(bind) == "string" and string.format("the string %q", bind) or type(bind)), 2)
     end
-    -- a timed knob: `synced` (a switch) and `note` (a choice) of the same block
-    for _, k in { "synced", "note" } do
-      local r = props[k]
-      if r ~= nil and not (type(r) == "table" and type(r.__ref) == "string" and r.__ref:sub(1, 6) == "param.") then
-        error(string.format("%s.new: '%s' must be a Param (block.params.%s), got %s", name, k, k, type(r)), 2)
-      end
+    -- a timed knob: its block's `synced` switch
+    local r = props.synced
+    if r ~= nil and not (type(r) == "table" and type(r.__ref) == "string" and r.__ref:sub(1, 6) == "param.") then
+      error(string.format("%s.new: 'synced' must be a Param (block.params.synced), got %s", name, type(r)), 2)
     end
     if source ~= nil and not (type(source) == "table" and type(source.__ref) == "string"
                               and source.__ref:sub(1, 6) == "meter.") then

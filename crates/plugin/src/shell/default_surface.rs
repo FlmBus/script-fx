@@ -90,7 +90,7 @@ pub fn view<'a>(patch: &'a Patch, brand: Option<&'a Brand>, values: &'a Values, 
                     knob::Param {
                         index: slot,
                         label: &patch.macros[slot].name,
-                        value_text: patch.macro_text(slot, v),
+                        value_text: patch.macro_text_in(slot, v, values),
                         value: v,
                         effective: routing::macro_effective(patch, values, slot),
                         default: patch.macro_default(slot),

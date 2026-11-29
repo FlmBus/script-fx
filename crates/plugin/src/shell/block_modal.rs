@@ -209,7 +209,7 @@ fn cell<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, item: &b
         knob::param_cell(knob::Param {
             index: i,
             label,
-            value_text: spec.display(v),
+            value_text: patch.param_text(i, v, values),
             value: v,
             effective: values.params.get(i).copied().unwrap_or(v),
             default: spec.normalize(spec.default_plain()),
@@ -225,14 +225,14 @@ fn cell<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, item: &b
     }
     match item {
         block_groups::Item::Param(i) => knob_cell(*i, &patch.params[*i].name, None),
-        // ms | ♪: the knob turns the time (or rate) or steps through the notes; the pills flip
-        // the block's `synced` switch.
-        block_groups::Item::Timed { value, synced, note } => {
-            let (value, synced, note) = (*value, *synced, *note);
+        // ms | ♪, like Serum's BPM switch: the knob (and whatever moves it) stays; in ♪ it is
+        // read as note lengths. The pills flip the block's `synced` switch.
+        block_groups::Item::Timed { value, synced } => {
+            let (value, synced) = (*value, *synced);
             let on = values.base(synced) > 0.5;
             let unit = if patch.params[value].unit == "Hz" { "Hz" } else { "ms" };
             let modes = knob::Modes { labels: [unit, "♪"], second: on };
-            knob_cell(if on { note } else { value }, &patch.params[value].name, Some(modes)).map(move |m| match m {
+            knob_cell(value, &patch.params[value].name, Some(modes)).map(move |m| match m {
                 Message::Knob(_, knob::KnobEvent::Mode(sync)) => Message::Knob(synced, knob::KnobEvent::Step(if sync { 1.0 } else { 0.0 })),
                 m => m,
             })

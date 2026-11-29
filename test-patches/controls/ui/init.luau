@@ -86,7 +86,7 @@ local Cell = Component.define {
   end,
 }
 
-export type SurfaceProps = { time: Macro, div: Macro, freeze: Macro, echo_time: Param, echo_synced: Param, echo_note: Param, verb_freeze: Param, gate: MeteredBlock }
+export type SurfaceProps = { time: Macro, div: Macro, freeze: Macro, echo_time: Param, echo_synced: Param, verb_freeze: Param, gate: MeteredBlock }
 
 local Surface = Component.define {
   name = "Surface",
@@ -107,13 +107,13 @@ local Surface = Component.define {
       items[#items + 1] = make(cx + (CW - w) / 2, cy + LABEL_Y - h - 16)
     end
     cell(1, "time", 90, 76, function(x, y)
-      return Knob.new { key = "time", title = "Echo time", bind = p.echo_time, synced = p.echo_synced, note = p.echo_note, x = x, y = y }
+      return Knob.new { key = "time", title = "Echo time", bind = p.echo_time, synced = p.echo_synced, x = x, y = y }
     end)
     cell(2, "sync", 80, 34, function(x, y) return Switch.new { key = "sync", title = "Sync", bind = p.echo_synced, x = x, y = y } end)
-    cell(3, "note", 120, 34, function(x, y) return Select.new { key = "note", title = "Note (param)", bind = p.echo_note, x = x, y = y } end)
-    cell(4, "tmacro", 120, 34, function(x, y) return Select.new { key = "tmacro", title = "Time (macro)", bind = p.time, x = x, y = y } end)
-    cell(5, "div", 100, 112, function(x, y) return Pills.new { key = "div", title = "Pulse (macro)", bind = p.div, x = x, y = y, w = 100, h = 112 } end)
-    cell(6, "freeze", 80, 34, function(x, y) return Switch.new { key = "freeze", title = "Freeze (macro)", bind = p.freeze, x = x, y = y } end)
+    cell(3, "tmacro", 90, 76, function(x, y) return Knob.new { key = "tmacro", title = "Time (macro)", bind = p.time, x = x, y = y } end)
+    cell(4, "div", 90, 76, function(x, y) return Knob.new { key = "div", title = "Pulse (macro)", bind = p.div, x = x, y = y } end)
+    cell(5, "fpills", 100, 56, function(x, y) return Pills.new { key = "fpills", title = "Freeze (pills)", bind = p.freeze, x = x, y = y, w = 100, h = 56 } end)
+    cell(6, "freeze", 120, 34, function(x, y) return Select.new { key = "freeze", title = "Freeze (select)", bind = p.freeze, x = x, y = y } end)
     cell(7, "frozen", 60, 28, function(x, y) return Led.new { key = "frozen", title = "Frozen", bind = p.verb_freeze, x = x, y = y } end)
     cell(8, "open", 60, 28, function(x, y)
       return Led.new { key = "open", title = "Gate open", source = p.gate, on_at = 1 / 24, invert = true, x = x, y = y }

@@ -124,19 +124,17 @@ fn visualizer_renders_soft_layers() {
     assert!(drawn.iter().any(|n| n == "Thump") && drawn.iter().any(|n| n == "Flash"), "{drawn:?}");
 }
 
-/// The test patch with every control: a timed knob turns its `note` while `synced` is on, and
-/// controls bound to choices get their options.
+/// The test patch with every control: a timed knob stays bound to its time in both modes (only
+/// p.synced changes), and the pills are bound to a macro with options.
 #[test]
 fn timed_knobs_and_choices() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/controls");
     let mut ui = Ui::load(&dir).unwrap();
-    let options: Vec<String> = ["1/16", "1/8", "1/4"].iter().map(|s| s.to_string()).collect();
     for synced in [0.0, 1.0] {
-        let opts = options.clone();
         let bound = move |b: &str| {
             Some(match b {
                 "param.echo.synced" => Bound { value: synced, heard: synced, ..Default::default() },
-                "param.echo.note" | "macro.time" | "macro.div" => Bound { value: 1.0, display: "1/4".into(), options: opts.clone(), index: 2, ..Default::default() },
+                "macro.freeze" => Bound { options: vec!["Off".into(), "On".into()], ..Default::default() },
                 _ => Bound { value: 0.3, display: "300 ms".into(), ..Default::default() },
             })
         };
@@ -145,10 +143,9 @@ fn timed_knobs_and_choices() {
         assert!(ui.errors().is_empty(), "{:?}", ui.errors());
         // the first cell (96, 96): the Echo time knob
         let hit = ui.hit(170.0, 190.0).expect("the timed knob");
-        let want = if synced > 0.5 { "param.echo.note" } else { "param.echo.time" };
-        assert_eq!(hit.bind.as_deref(), Some(want));
-        // the fifth cell (row 2): pills bound to the Pulse macro
-        let pills = ui.hit(170.0, 360.0).expect("pills");
-        assert_eq!((pills.kind.as_str(), pills.bind.as_deref()), ("pills", Some("macro.div")));
+        assert_eq!(hit.bind.as_deref(), Some("param.echo.time"));
+        // the fifth cell (row 2): pills bound to the Freeze macro
+        let pills = ui.hit(170.0, 390.0).expect("pills");
+        assert_eq!((pills.kind.as_str(), pills.bind.as_deref()), ("pills", Some("macro.freeze")));
     }
 }

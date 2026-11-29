@@ -120,7 +120,7 @@ impl Surface {
                 Source::Macro(slot) => {
                     let v = values.macros[slot];
                     let c = patch.choice_view(&Source::Macro(slot), values);
-                    let display = c.as_ref().map_or_else(|| patch.macro_text(slot, v), |c| c.options[c.current].clone());
+                    let display = c.as_ref().map_or_else(|| patch.macro_text_in(slot, v, values), |c| c.options[c.current].clone());
                     let (options, index) = c.map_or((Vec::new(), 0), |c| (c.options, c.current));
                     Some(Bound { value: v, display, locked: false, options, index, heard: super::routing::macro_effective(patch, values, slot) })
                 }
@@ -131,7 +131,7 @@ impl Surface {
                     let v = values.base(i);
                     let heard = values.params.get(i).copied().unwrap_or(v);
                     let (options, index) = patch.choice_view(&Source::Param(i), values).map_or((Vec::new(), 0), |c| (c.options, c.current));
-                    Some(Bound { value: v, display: patch.params[i].display(heard), locked: false, options, index, heard })
+                    Some(Bound { value: v, display: patch.param_text(i, heard, values), locked: false, options, index, heard })
                 }
                 _ => None,
             }

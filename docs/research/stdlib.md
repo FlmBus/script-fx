@@ -101,7 +101,7 @@ Chains are sketches; values are starting points to tune by ear.
   AI's `get_analysis` / `request_listen` tools to close the loop.
 
 ### Throw Delay
-**Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Time (a macro stepping the echo's `note` from 1/16 to 1/2, added once choice params existed, the first thing the standard library pulled in). Differences: Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
+**Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Time (a macro on the echo's time knob, its range in notes from 1/16 to 1/2: synced, it steps through them; added once block times could sync, the first thing the standard library pulled in). Differences: Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
 - Chain: `Parallel { dry, Delay(sync, pingpong, feedback_chain = HighPass → LowPass → Tape) }`;
   the **Follow** modulator pulls the wet level down while the input is loud (ducking).
 - Macros: **Throw** (wet level, meant to be automated on the last word), **Time** (note value),

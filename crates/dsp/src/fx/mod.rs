@@ -48,6 +48,10 @@ impl Args<'_> {
     pub fn p(&self, r: &ParamRef) -> P {
         P::of(*r, self.params)
     }
+    /// A time or rate knob with its block's `synced` switch.
+    pub fn timed(&self, value: &ParamRef, synced: &ParamRef) -> Timed {
+        Timed { value: self.p(value), synced: self.p(synced), spec: self.params[value.0].clone() }
+    }
     pub fn samples(&self, ms: f32) -> usize {
         (ms * 0.001 * self.sr).ceil() as usize
     }
@@ -115,6 +119,22 @@ pub(crate) fn rate_hz(rate: f32, sync: Option<f32>, tempo: f32) -> f32 {
     match sync {
         Some(beats) => tempo / 60.0 / beats,
         None => rate.max(0.0),
+    }
+}
+
+/// A time or rate knob a `synced` switch can re-read as note lengths (`patch::Timed`).
+pub(crate) struct Timed {
+    value: P,
+    synced: P,
+    spec: patch::ParamSpec,
+}
+
+impl Timed {
+    /// The knob's value (ms or Hz), and the note length in beats while synced.
+    pub fn read(&mut self, ctx: &Ctx) -> (f32, Option<f32>) {
+        let v = self.value.update(ctx);
+        let synced = self.synced.update(ctx) > 0.5;
+        (v, synced.then(|| patch::notes::NOTES[self.spec.note_at(self.spec.normalize(v))].1))
     }
 }
 

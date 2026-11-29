@@ -80,11 +80,17 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   stays. The chain ↔ modal blur keeps the notch, the sheets and the modal sharp (through the
   stage's scale).
 - **Rates:** LFO and Step have `Hz | sync` (pills on the Rate knob; `sync = "1/8"` in Luau, a note
-  length overriding `rate_hz`). **Block rates and times too (2026-11-29):** the seven tempo blocks
-  (Chorus, Flanger, Phaser, Tremolo, AutoPan, Delay, Stutter) have two live settings, `synced`
-  (a switch) and `note` (a choice of note lengths, `patch::notes::NOTES`); `sync = "1/8"` in
-  Luau sets both. Their knob in the block modal is one **timed** cell with `ms | ♪` (or `Hz | ♪`)
-  pills; in ♪ the knob steps through the notes. Macros drive `note` with note names.
+  length overriding `rate_hz`). **Block rates and times too (2026-11-29), like Serum's LFO
+  rate:** the seven tempo blocks (Chorus, Flanger, Phaser, Tremolo, AutoPan, Delay, Stutter) have
+  one time/rate knob and a `synced` switch; synced, the knob's travel is read as note lengths
+  (`patch::notes::NOTES`, `ParamSpec::timed`: slower to the left). Macros, modulators and
+  automation always sit on that knob, in both modes. The switch is `fixed`: no macro, modulator
+  or route may move it (refused in the prelude and by `add_route`), only a click, as Serum's BPM
+  switch. Decided 2026-11-29 (Flemming) after the first version had a separate `note` setting:
+  a macro on the ms value went silent in ♪. `sync = "1/8"` in Luau sets the switch and puts the
+  knob on that note; a macro's range on it may be given in notes (`from = "1/16"`). The block
+  modal shows one **timed** cell with `ms | ♪` (or `Hz | ♪`) pills; captions, displays and
+  macro texts show the note while synced.
 - **Choices and switches as params (2026-11-29):** a block setting can be a **choice** (a stepped
   param with labels, `ParamSpec::options`) or a **toggle** (Off, On): live, saved, automatable
   through macros, shown by label; they jump instead of gliding in the DSP. `freeze`, Stutter's
@@ -95,8 +101,8 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   (`patch::choices`: phase, lookahead, ping-pong, shapes, stages) use the same cells. **On patch
   surfaces and the default surface too (2026-11-29):** components take kinds `toggle`,
   `pills` (the box split along its longer side) and `select` (the shell's palette opens under
-  the component), get `p.options` / `p.choice` / `p.heard`, and a knob given `synced` and
-  `note` is a timed knob (`p.synced`). A macro whose first target is a choice or switch param
+  the component), get `p.options` / `p.choice` / `p.heard`, and a knob given its block's
+  `synced` switch gets `p.synced` (its text is then the note). A macro whose first target is a choice or switch param
   is that choice (`Patch::choice_view`: the options its range reaches): on the default surface
   it is a switch, pills or a select in the patch's colours. `test-patches/controls` uses every
   kind. The dock still shows every macro as a knob.
