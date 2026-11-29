@@ -82,7 +82,7 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, f32) {
 fn main() {
     let out_dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "/tmp".into()));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let neon_dir = root.join("../../patches/neon-saturator");
+    let neon_dir = root.join("../../test-patches/neon-saturator");
 
     // ------------------------------------------------------------ Neon
     println!("Neon Saturator (840x560, ~17 components)");

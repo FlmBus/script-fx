@@ -87,7 +87,7 @@ mod tests {
     use super::*;
 
     fn kitchen_sink() -> Patch {
-        Patch::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/kitchen-sink")).unwrap()
+        Patch::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/kitchen-sink")).unwrap()
     }
 
     #[test]

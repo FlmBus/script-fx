@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 const API: &str = include_str!("../../../patches/.types/scriptfx.d.luau");
 
 macro_rules! example {
-    ($($f:literal),*) => { &[$(($f, include_str!(concat!("../../../patches/tape-glow/", $f)))),*] };
+    ($($f:literal),*) => { &[$(($f, include_str!(concat!("../../../test-patches/tape-glow/", $f)))),*] };
 }
 const EXAMPLE: &[(&str, &str)] = example!(
     "init.luau", "ui/init.luau", "ui/style.luau", "ui/background.luau", "ui/head_glow.luau",

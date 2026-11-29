@@ -57,7 +57,7 @@ fn broken_components_are_isolated() {
 
 #[test]
 fn local_state_and_reload() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/neon-saturator");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/neon-saturator");
     let mut ui = Ui::load(&dir).unwrap();
     let binds = HashMap::new();
     frame(&mut ui, &binds, None);
@@ -75,7 +75,7 @@ fn local_state_and_reload() {
 /// background once smeared outside the surface over the shell.
 #[test]
 fn no_layer_leaves_the_panel() {
-    let patches = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches");
+    let patches = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches");
     for name in ["junkyard-amp", "neon-saturator", "tape-glow", "clean-gain", "bass-helper"] {
         let mut ui = Ui::load(&patches.join(name)).unwrap();
         for scale in [1.0, 1.5, 2.0] {

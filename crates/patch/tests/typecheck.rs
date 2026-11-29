@@ -23,8 +23,8 @@ fn bundled_patches_type_check() {
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let mut files = Vec::new();
-    // Factory patches plus the DSP test fixtures (which use every block).
-    let roots = [root.join("patches"), root.join("crates/dsp/tests/fixtures")];
+    // Factory patches, the test patches and the DSP test fixtures (which use every block).
+    let roots = [root.join("patches"), root.join("test-patches"), root.join("crates/dsp/tests/fixtures")];
     fn luau_files(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let path = e.path();

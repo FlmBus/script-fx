@@ -6,6 +6,7 @@ What each file is and how current it is. The project's state and decisions are i
 | File | What | Status |
 |---|---|---|
 | [`serum-modulation.md`](serum-modulation.md) | How Serum does modulation (slots, normalized deltas, knob layers, matrix) | **Source of truth** for our modulation; partly built |
+| [`stdlib.md`](stdlib.md) | The standard library: the ten factory patches + the Visualizer, house rules, per-patch chains/macros/snapshots/tests, what each needs, build order | **Source of truth** for the factory patches (decided 2026-11-29); not built |
 | [`blocks.md`](blocks.md) | What blocks are for (building blocks: expose every parameter), the catalogue, what's missing for professional chains (sidechain, convolution, …) and the elementary layer (DelayLine, TransientSplit, Feedback, …) | **Source of truth** for the block roadmap; compressor, lookahead, linear phase built |
 | [`block-displays.md`](block-displays.md) | Block modal: a display per block type (build order), live data from the audio thread (taps, subscription, timing), knob groups and choices | **Source of truth** for the displays; modal built, displays next |
 | [`shell-layout.md`](shell-layout.md) | The "dock, don't float" shell layout (mockup in `mockups/shell-layout/`): the stage never covered, the mod dock, docked columns, slim notch | **Source of truth** for the shell layout; the mod dock built (branch `mod-dock`), the rest open |

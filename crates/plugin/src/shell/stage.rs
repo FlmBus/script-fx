@@ -482,7 +482,7 @@ mod tests {
 
     /// Neon Saturator's Tape knob (macro slot 0) sits around (165, 388) in the surface.
     fn neon() -> (Patch, Surface, Values) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/neon-saturator");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/neon-saturator");
         let patch = Patch::load(&dir).unwrap();
         let mut surface = Surface::load(&dir).unwrap();
         let mut values = Values { params: vec![0.0; patch.params.len()], ..Default::default() };
@@ -524,7 +524,7 @@ mod advanced_tab {
     /// an empty list, not the series' name (it failed in `ipairs`).
     #[test]
     fn neon_advanced_tab_renders() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/neon-saturator");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/neon-saturator");
         let patch = Patch::load(&dir).unwrap();
         let mut surface = Surface::load(&dir).unwrap();
         let values = Values { params: vec![0.0; patch.params.len()], ..Default::default() };

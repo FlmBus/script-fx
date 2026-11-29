@@ -129,6 +129,11 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
 
 ## Next steps (prioritised)
 
+-1. **The standard library** (decided 2026-11-29, Flemming): the factory patches become ten real
+   tools that also show what ScriptFX can do (Air, Bleed Gate, Vocal Chain, Bus Glue, Master, Throw
+   Delay, Room / Plate / Spring, Tape Machine, Tamer, In Key) plus a block-less **Visualizer**
+   (later the face of passive mode). Plan, per-patch designs, what each needs and the build order:
+   [`research/stdlib.md`](research/stdlib.md). First: factory snapshots and library descriptions.
 0. **Mod dock, rest** ([`research/shell-layout.md`](research/shell-layout.md) "Open"): the
    knobs show only the focused source's rings and meta knobs (route dots otherwise), collapsing
    the dock (window resize), the drag tag. Then decide on the rest of the shell layout (960×540
