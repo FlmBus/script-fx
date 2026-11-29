@@ -2,13 +2,13 @@
 
 _2026-11-19. Worked out with Flemming in a long mockup session; the mockup is the claude.ai artifact
 "ScriptFX Chain Editor Mockup" (artboards A–E, M1–M3). This doc is the reference for building it.
-Related: [`../STATUS.md`](../STATUS.md) ("Open directions", decision "Patch kinds"),
+Related: [#36](https://github.com/FlmBus/script-fx/issues/36), [`../DECISIONS.md`](../DECISIONS.md) ("Patch kinds"),
 [`patch-code-and-sharing.md`](patch-code-and-sharing.md)._
 
 > **Superseded in part (2026-11-25):** the drawer and the macro rail became the **mod dock**
 > below the stage ([`shell-layout.md`](shell-layout.md)); what this doc says about them is history.
 >
-> **Status (2026-11-21).** Built on `main` (see [`../STATUS.md`](../STATUS.md)):
+> **Status (2026-11-21).** Built on `main` (open work: [issues](https://github.com/FlmBus/script-fx/issues)):
 > the chain view (it now also snakes through rows), block pages with the zoom, the drawer's tab row,
 > the knob cell, macro modulation. **Changed since this concept:**
 > - The first view is **Surface** (was "Panel"): the ControlPanel, or the patch's macros as knobs.
@@ -84,7 +84,7 @@ linear, radial blur; "‹ Chain" zooms back out). The page has the block node's 
 |---|---|---|
 | Audio structure | **A tree**: blocks in series, containers (band split, parallel, mid/side, left/right) hold **slots** with child chains. Wiring is implicit. | A free graph with typed ports for everything: flexible but cable salad already at mid-size patches (mockup "free graph" round). A free graph may come back later as one *Grid* block. |
 | Modulation | **Serum style**: a fixed set of modulators lives outside the chain; you connect one by dragging it onto a knob. One **list of assignments** per patch. | Modulators as blocks in the chain (needs a real graph to be useful); key-input pins (you can't see what the connection does). |
-| Modulator set | **Fixed: Follow, LFO 1, LFO 2, LFO 3, Step.** | Env: parked (needs a gate, see STATUS backlog "DSP / chain"). Follow 2, LFO 4, Env 2: not needed. |
+| Modulator set | **Fixed: Follow, LFO 1, LFO 2, LFO 3, Step.** | Env: parked (needs a gate, see [#30](https://github.com/FlmBus/script-fx/issues/30)). Follow 2, LFO 4, Env 2: not needed. |
 | One source per param | ~~Yes~~ **Replaced 2026-11-20 by Serum's model** ([`serum-modulation.md`](serum-modulation.md) is the source of truth): any number of slots per knob, each a normalized delta (amount −1…+1, uni/bi, curve tension, bypass) summed onto the knob's base, clamped, then the param's scale. One range arc shows (the focused slot), one meta knob per slot. | Plain-unit from/to mappings (deltas didn't add up across lin/log knobs). |
 | Macros | Stay the **host layer** (16 slots, automatable, drive params). They **can be modulated**: the host sets the base value, modulation moves around it. | Macros "for humans only" without modulation. |
 | Patch panels | The shell **never draws on patch art** (no rings, no outlines). Modulation lives in the drawer; **macros in the macro rail** (2026-11-20: left sidebar card from the top bar, so they can be tweaked over the panel too). | Rings via a `p.mod` component input: needs knowledge of every panel's geometry. |
@@ -115,7 +115,7 @@ Patch
   input.
 - Modulation runs at control rate (per sub-block, like the graph already does for params), with
   smoothing against zipper noise. Modulators never allocate on the audio thread.
-- Graph patches (STATUS: "Patch kinds") store exactly this as **data**; Luau patches produce the
+- Graph patches ([`DECISIONS.md`](../DECISIONS.md): "Patch kinds") store exactly this as **data**; Luau patches produce the
   same structure from code (`Modulator.*`, `assign(...)`), so the shell, the Matrix and the LLM see
   one model. Format of the data file (Luau table vs. JSON) is still open.
 
@@ -216,10 +216,10 @@ Filter (All / Modulators / Macros) and "+ Add" on top; the drawer is collapsed h
 ## 9. Open
 
 - **More input types** for block/modulator params (switches like bypass/ping-pong, choices like
-  filter type, maybe steppers); until then knobs + pill groups only. Backlog in STATUS ("Shell / UI").
+  filter type, maybe steppers); until then knobs + pill groups only. Issues: [area: shell](https://github.com/FlmBus/script-fx/issues?q=label%3A%22area%3A+shell%22).
 - The **chips** (listens to …) are the first non-knob input; design them with the above.
 - **LFO offset / own polarity** (today polarity is per assignment only).
-- **Envelope**: parked; needs a gate (transient trigger + level or time gate). STATUS backlog ("DSP / chain").
+- **Envelope**: parked; needs a gate (transient trigger + level or time gate). [#30](https://github.com/FlmBus/script-fx/issues/30).
 - **Block page content** per block type (which blocks get which display).
 - **Light mode** for all of this (the shell already has System/Light/Dark).
 - Drawer **collapse rules** (when does it collapse by itself, does the panel view start collapsed?).

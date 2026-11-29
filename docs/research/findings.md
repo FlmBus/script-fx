@@ -2,8 +2,8 @@
 
 _Collected from README and STATUS (2026-11-20): what the proofs of concept measured and taught.
 Numbers are from the dev machine (Linux, one core at 48 kHz unless noted) at the time; the code has
-moved on since (e.g. Luau, nice-plug, iced), so treat them as orders of magnitude. Current state:
-[`../STATUS.md`](../STATUS.md); what each session built: [`../HISTORY.md`](../HISTORY.md)._
+moved on since (e.g. Luau, nice-plug, iced), so treat them as orders of magnitude. Decisions:
+[`../DECISIONS.md`](../DECISIONS.md); what each session built: [`../HISTORY.md`](../HISTORY.md)._
 
 ## resvg/usvg (PoC #1: SVG panel + bindings; removed, superseded by components)
 

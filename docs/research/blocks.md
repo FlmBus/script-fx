@@ -3,8 +3,7 @@
 _2026-11-21. Started from Flemming's questions: do our compressors have lookahead, do we have
 linear- and minimum-phase filters, a reverb and a delay, could a vari-mu compressor be built?
 Answers below, from the code at that date; §4 items marked **built** were done the same day.
-Related: [`../STATUS.md`](../STATUS.md) (glossary,
-decisions), the block reference with every option in `patches/.types/scriptfx.d.luau`._
+Related: [`../DECISIONS.md`](../DECISIONS.md), [`../GLOSSARY.md`](../GLOSSARY.md), the block reference with every option in `patches/.types/scriptfx.d.luau`._
 
 ## 1. What a block is
 
@@ -214,5 +213,5 @@ Noise, Slew; Oscillator with pitch tracking needs a pitch detector (shared with 
 - **FFT** (linear-phase EQ, convolution, LUFS gating) needs an allocation-free FFT on the audio
   thread (plan sizes at load, `realfft`/`rustfft` with preallocated scratch).
 - **One compressor with many parameters** means more Params per block: the block page needs
-  groups (detector, timing, character, output) and choices (switches, pills), which are on the
-  STATUS list for block pages already.
+  groups (detector, timing, character, output) and choices (switches, pills), which the block
+  modal has since 2026-11-28 (pages and choice cells).

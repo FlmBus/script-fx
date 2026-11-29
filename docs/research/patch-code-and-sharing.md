@@ -1,10 +1,10 @@
 # How much code do patches get, and can they be shared safely?
 
-_Research notes, 2026-11-18. Feeds "Open directions: Patch code and graph patches" in [`STATUS.md`](../STATUS.md)._
+_Research notes, 2026-11-18. Feeds [#36](https://github.com/FlmBus/script-fx/issues/36) and [#37](https://github.com/FlmBus/script-fx/issues/37)._
 
 ## The question
 
-Three routes were on the table (see STATUS):
+Three routes were on the table (see [#37](https://github.com/FlmBus/script-fx/issues/37)):
 
 1. **Middle ground (today):** sandboxed Luau, declarative chains, component UIs drawn as SVG.
 2. **Graph only, no code:** static graph data plus a generic node-graph view.

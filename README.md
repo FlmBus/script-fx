@@ -5,7 +5,7 @@ DSP blocks), its host-automatable macros, its theme and its own UI, and Rust doe
 rendering. The goal: an LLM in the plugin writes and adjusts patches, informed by an analysis of the
 track's audio. VST3 + CLAP + standalone, Linux / Windows / macOS.
 
-**Docs:** [`docs/STATUS.md`](docs/STATUS.md) (start here: where we are, next steps, decisions) ·
+**Docs:** [issues](https://github.com/FlmBus/script-fx/issues) (start here: open work, label `next` first) · [`docs/DECISIONS.md`](docs/DECISIONS.md) (vision and decisions) ·
 [code guide](https://flmbus.github.io/script-fx/) (a visual tour of the code for readers who don't
 know Rust; source in [`docs/code-guide/`](docs/code-guide/)) ·
 [`docs/GLOSSARY.md`](docs/GLOSSARY.md) (what everything is called) ·

@@ -254,4 +254,4 @@ their logs.
    and the stalls. That decides problems 1 and 2 instead of guessing.
 2. Then decide whether the batched-cursor problem above is worth vendoring iced_baseview for.
 3. Automatic fallback: the frame reporting and the quality levels are both there now, so "this
-   machine can't hold the budget → drop a level and say so" is a small step (STATUS backlog).
+   machine can't hold the budget → drop a level and say so" is a small step ([#38](https://github.com/FlmBus/script-fx/issues/38)).

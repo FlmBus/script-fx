@@ -3,7 +3,7 @@
 _2026-11-23. Worked out with Flemming. Mockups: [`mockups/block-modal.html`](mockups/block-modal.html)
 (the modal and its transition), [`mockups/block-displays.html`](mockups/block-displays.html) (one
 display per block type). Built: the modal and the transition (`shell/block_modal.rs`,
-`shell/motion.rs`); the displays are next ([`../STATUS.md`](../STATUS.md), next steps)._
+`shell/motion.rs`); the displays are next ([#7](https://github.com/FlmBus/script-fx/issues/7))._
 
 ## 1. The displays
 
@@ -109,5 +109,5 @@ The modal holds 8 knobs (4 × 2). Bigger blocks split their knobs into **groups,
   new latency); it is kept in `ModEdits::choices` (`"<block>.<choice>"`), so it is saved with the
   project, replayed on every load, part of snapshots, and dropped when the patch file itself
   changes that choice (an assistant edit).
-- Not choices (yet): `sync` (the `Hz | sync` pills on block knobs, STATUS step 1),
+- Not choices (yet): `sync` (the `Hz | sync` pills on block knobs, built 2026-11-29),
   `oversampling`, a Resonator's notes, a Waveshaper's curve, sub-chains.
