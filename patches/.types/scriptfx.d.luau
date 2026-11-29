@@ -31,7 +31,9 @@ declare extern type Macro with
   name: string
   -- from/to: the param's plain value at macro 0 / 1 (default: param min / max; to < from inverts).
   -- curve "exp" = from * (to/from)^v (frequencies); needs non-zero from/to with the same sign.
-  function drives(self, param: Param, o: { from: number?, to: number?, curve: ("lin" | "exp")? }?): Macro
+  -- On a timed knob (a block's rate/time) from/to may be note lengths ("1/16"); on a choice,
+  -- option names.
+  function drives(self, param: Param, o: { from: (number | string)?, to: (number | string)?, curve: ("lin" | "exp")? }?): Macro
 end
 
 -- A chain block. Ids are unique per patch. Units: dB, Hz, ms, % (0..100).
@@ -130,22 +132,22 @@ declare extern type DynamicEqBlock extends MeteredBlock with
   params: { freq: Param, q: Param, threshold: Param, ratio: Param, range: Param, attack: Param, release: Param }
 end
 declare extern type ChorusBlock extends Block with
-  params: { rate: Param, depth: Param, mix: Param }
+  params: { rate: Param, depth: Param, mix: Param, synced: Param }
 end
 declare extern type FlangerBlock extends Block with
-  params: { rate: Param, depth: Param, feedback: Param, mix: Param }
+  params: { rate: Param, depth: Param, feedback: Param, mix: Param, synced: Param }
 end
 declare extern type PhaserBlock extends Block with
-  params: { rate: Param, depth: Param, feedback: Param, freq: Param, mix: Param }
+  params: { rate: Param, depth: Param, feedback: Param, freq: Param, mix: Param, synced: Param }
 end
 declare extern type TremoloBlock extends Block with
-  params: { rate: Param, phase_offset: Param, depth: Param }
+  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param }
 end
 declare extern type AutoPanBlock extends Block with
-  params: { rate: Param, phase_offset: Param, depth: Param }
+  params: { rate: Param, phase_offset: Param, depth: Param, synced: Param }
 end
 declare extern type DelayBlock extends Block with
-  params: { time: Param, feedback: Param, mix: Param }
+  params: { time: Param, feedback: Param, mix: Param, synced: Param }
 end
 declare extern type ReverbBlock extends Block with
   params: { size: Param, decay: Param, damping: Param, predelay: Param, width: Param, mix: Param, freeze: Param }
@@ -160,7 +162,7 @@ declare extern type GranularBlock extends Block with
   params: { grain: Param, density: Param, spread: Param, pitch: Param, jitter: Param, reverse: Param, width: Param, mix: Param }
 end
 declare extern type StutterBlock extends Block with
-  params: { active: Param, length: Param, mix: Param }
+  params: { active: Param, length: Param, mix: Param, synced: Param }
 end
 export type CompParams = {
   threshold: Param, ratio: Param, attack: Param, release: Param, knee: Param, makeup: Param, mix: Param,
@@ -228,6 +230,8 @@ end
 -- ("<block id>.<setting>", saved with the project), reachable as block.params.<setting>.
 -- Not given = the block type's default; out of range = an error.
 export type Setting = number
+-- A switch's start value (a knob with two options, Off and On: automatable, a macro flips it)
+export type Toggle = boolean | number
 export type Sync = string                                                        -- "1/8", "1/8.", "1/16t", "1/1"
 export type LfoShape = "sine" | "triangle" | "square"
 
@@ -266,7 +270,12 @@ declare Chain: {
 -- Utility, EQ, Filter, Dynamics, Distortion, Modulation, Space, Pitch, Rhythm, Routing.
 -- (Search by category, e.g. "Routing ·".) Percent settings are 0..100 unless noted.
 -- `sync` (LFO and time blocks): a note length at the host tempo ("1/4", "1/8." dotted,
--- "1/16t" triplet, "2/1" two bars); overrides `rate` / `time` / `length`.
+-- "1/16t" triplet, "2/1" two bars). Like Serum's BPM switch: the block's `synced` switch turns
+-- on and its `rate` / `time` / `length` knob is read as note lengths (slower to the left; the knob
+-- starts at that note). The knob stays the one thing macros, modulators and automation move, in
+-- both modes; `synced` itself can't be driven by anything (only clicked). A macro's range on a
+-- timed knob may be given in notes: `:drives(echo.params.time, { from = "1/16", to = "1/2" })`.
+-- Switches (`freeze`, `active`, `synced`) take true/false.
 --
 -- `detector_chain` (compressors, Transient, Gate, DeEsser, DynamicEq): an internal sidechain. The
 -- detector hears the input through this Chain instead of the input itself (a HighPass so the bass
@@ -355,28 +364,28 @@ declare Blocks: {
   DynamicEq: { new: (id: string, o: { freq: Setting?, q: Setting?, threshold: Setting?, ratio: Setting?, range: Setting?, attack: Setting?, release: Setting?, mode: ("cut" | "boost")?, detector_chain: Chain?, oversampling: number? }) -> DynamicEqBlock },
 
   --- Modulation · chorus: rate Hz (default 0.8) or sync, depth % (default 50), mix % (default 50)
-  Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
+  Chorus: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, depth: Setting?, mix: Setting?, oversampling: number? }?) -> ChorusBlock },
   --- Modulation · flanger: rate Hz (default 0.3) or sync, depth % (default 70), feedback % -99..99
   --- (default 50), mix % (default 50)
-  Flanger: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, feedback: Setting?, mix: Setting?, oversampling: number? }?) -> FlangerBlock },
+  Flanger: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, depth: Setting?, feedback: Setting?, mix: Setting?, oversampling: number? }?) -> FlangerBlock },
   --- Modulation · phaser: rate Hz (default 0.5) or sync, depth % (default 70), feedback % -99..99
   --- (default 30), freq = sweep center Hz (default 800), stages 2..12 even (default 6), mix % (default 50)
-  Phaser: { new: (id: string, o: { rate: Setting?, sync: Sync?, depth: Setting?, feedback: Setting?, freq: Setting?, stages: number?, mix: Setting?, oversampling: number? }?) -> PhaserBlock },
+  Phaser: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, depth: Setting?, feedback: Setting?, freq: Setting?, stages: number?, mix: Setting?, oversampling: number? }?) -> PhaserBlock },
   --- Modulation · tremolo (volume LFO): rate Hz (default 5) or sync, depth % (default 50), shape,
   --- phase_offset = LFO phase shift in degrees (default 0). Synced + host playing: locked to the beat
   --- grid (a "1/4" square tremolo is loud on the first half of every beat; phase_offset 180 flips it)
-  Tremolo: { new: (id: string, o: { rate: Setting?, sync: Sync?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> TremoloBlock },
+  Tremolo: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> TremoloBlock },
   --- Modulation · auto-pan (balance LFO): rate Hz (default 1) or sync, depth % (default 100), shape,
   --- phase_offset in degrees (default 0; synced + host playing: locked to the beat grid, like Tremolo)
-  AutoPan: { new: (id: string, o: { rate: Setting?, sync: Sync?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> AutoPanBlock },
+  AutoPan: { new: (id: string, o: { rate: Setting?, sync: Sync?, synced: Toggle?, phase_offset: Setting?, depth: Setting?, shape: LfoShape?, oversampling: number? }?) -> AutoPanBlock },
 
   --- Space · echo: time ms (1..4000, default 375) or sync, feedback % (default 35), mix % (default 30),
   --- pingpong (bounce L/R); feedback_chain processes every repeat (e.g. a filter, a crusher, a pitch shift)
-  Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
+  Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, synced: Toggle?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
   --- Space · reverb (8-line feedback delay network): size % (default 50), decay s (RT60, default 2),
   --- damping % (default 50), predelay ms (default 0), width % (default 100), mix % (default 30),
-  --- freeze (> 0.5 = infinite sustain, no new input; drive it with a Param for a toggle)
-  Reverb: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, freeze: Setting?, oversampling: number? }?) -> ReverbBlock },
+  --- freeze (a switch: infinite sustain, no new input)
+  Reverb: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, freeze: Toggle?, oversampling: number? }?) -> ReverbBlock },
   --- Space · shimmer reverb: the reverb's tail is pitch-shifted back into it (pitch semitones, default 12;
   --- amount %, default 50); other settings as Reverb
   Shimmer: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, pitch: Setting?, amount: Setting?, oversampling: number? }?) -> ShimmerBlock },
@@ -389,9 +398,9 @@ declare Blocks: {
   --- pitch cents (default 0), reverse % of grains (default 0), width % (default 100), mix % (default 50)
   Granular: { new: (id: string, o: { grain: Setting?, density: Setting?, spread: Setting?, pitch: Setting?, jitter: Setting?, reverse: Setting?, width: Setting?, mix: Setting?, oversampling: number? }?) -> GranularBlock },
 
-  --- Rhythm · stutter / beat repeat: while active > 0.5 (drive it with a Param/Macro), the slice of
+  --- Rhythm · stutter / beat repeat: while `active` is on (a switch; drive it with a macro), the slice of
   --- length ms (default 125) or sync that started then repeats; mix % (default 100)
-  Stutter: { new: (id: string, o: { active: Setting?, length: Setting?, sync: Sync?, mix: Setting?, oversampling: number? }) -> StutterBlock },
+  Stutter: { new: (id: string, o: { active: Toggle?, length: Setting?, sync: Sync?, synced: Toggle?, mix: Setting?, oversampling: number? }) -> StutterBlock },
 
   --- Dynamics · versatile compressor, every behaviour a knob (detector, topology, ratio curve, program-
   --- dependent release, link, saturation, lookahead); defaults: clean feed-forward, peak, 2:1, 5/100 ms,
@@ -445,7 +454,15 @@ declare Blocks: {
   Parallel: { new: (id: string, o: { branches: { Chain }, mix: Setting?, oversampling: number? }) -> ParallelBlock },
 }
 
-declare Meters: { IN: LevelMeter, OUT: LevelMeter }
+-- The plugin's input and output level, and the output watched in four bands (it only listens):
+-- LOW < 150 Hz, LOW_MID 150–1000, HIGH_MID 1000–5000, HIGH > 5000. A band's level is -60..0 dBFS
+-- as 0..1 (like IN/OUT); its _HIT is a pulse: 0, jumping to 0.5..1 (how big the jump was) when the
+-- band suddenly gets louder (a kick in LOW, a snare or clap in HIGH_MID), fading over 180 ms.
+declare Meters: {
+  IN: LevelMeter, OUT: LevelMeter,
+  LOW: LevelMeter, LOW_MID: LevelMeter, HIGH_MID: LevelMeter, HIGH: LevelMeter,
+  LOW_HIT: LevelMeter, LOW_MID_HIT: LevelMeter, HIGH_MID_HIT: LevelMeter, HIGH_HIT: LevelMeter,
+}
 
 -- A font file from the patch folder: .ttf/.otf, .svg (SVG 1.1 `<font>`: glyphs as paths or shapes,
 -- drawn in `currentColor`) or .fnt (BMFont image font + PNG atlas).
@@ -488,11 +505,17 @@ export type ModAssignment = {
   bypass: boolean?,
 }
 
+-- A snapshot the patch ships (a style, listed after Init, read-only): macro positions 0..1 by
+-- macro id, and for what no macro reaches, knob values by Param (a number, true/false for a
+-- switch, an option name for a choice, a note length like "1/8" for a timed knob). Anything not
+-- named stays at the patch's default.
+export type Snapshot = { name: string, macros: { [string]: number }?, params: { [Param]: number | boolean | string }? }
+
 declare Patch: {
   -- macros: order = host automation slots 1..16; surface: the patch surface's root instance
   new: (name: string, o: { author: string?, chain: Chain?, macros: { Macro }?,
                            modulators: { ModulatorConfig }?, assignments: { ModAssignment }?,
-                           theme: Theme?, surface: ComponentInstance? }?) -> Patch,
+                           theme: Theme?, surface: ComponentInstance?, snapshots: { Snapshot }? }?) -> Patch,
 }
 
 ---------------------------------------------------------------- UI
@@ -505,7 +528,7 @@ export type Part = string | ComponentInstance | { Part }
 
 -- What a component reads (the shell feeds the values in):
 export type Bindable = Macro | Param           -- bind: p.value 0..1, p.display, p.locked (a macro-driven param drags its macro)
-export type Source = MeteredBlock | LevelMeter -- source: p.level 0..1 (compressors, limiter, de-esser, dynamic EQ, gate: gain reduction 0..24 dB; rider/transient: gain, 0.5 = unity ±12 dB; in/out and Meter: -60..0 dBFS)
+export type Source = MeteredBlock | LevelMeter -- source: p.level 0..1 (compressors, limiter, de-esser, dynamic EQ, gate: gain reduction 0..24 dB; rider/transient: gain, 0.5 = unity ±12 dB; in/out, bands and Meter: -60..0 dBFS; band hits: a 0..1 pulse)
 
 -- Props every instance accepts, besides the component's own.
 export type Common = {
@@ -513,9 +536,13 @@ export type Common = {
   x: number?, y: number?,                      -- position relative to the parent
   w: number?, h: number?,                      -- size; default: the definition's size, else the parent's
   bind: Bindable?,
+  -- a timed knob: give its block's `synced` switch too: p.synced says whether the knob is read
+  -- as note lengths now (p.display is then the note)
+  synced: Param?,
   source: Source?,
   series: string?,                             -- p.series (number list), e.g. "spectrum"
   animated: boolean?,                          -- re-render every frame (p.time)
+  soft: number?,                               -- blur the whole component by this radius (cheap: see Component.define)
   theme: any,                                  -- inherited by children as p.theme
 }
 
@@ -523,7 +550,10 @@ export type Common = {
 -- props must not reuse these names (pass e.g. `lvl` to a child, not `level`).
 export type Inputs = {
   width: number, height: number,
-  value: number?, display: string?, locked: boolean?, -- from bind
+  value: number?, display: string?, locked: boolean?, -- from bind (value: what the control edits, before modulation)
+  heard: number?,                                     -- bind's value after macros and modulators move it (0..1): what an LED or meter shows
+  options: { string }?, choice: number?,              -- bind is a choice (a choice/switch param, or a macro stepping one): its options and the picked one (1-based)
+  synced: boolean?,                                   -- a timed knob (`synced` given): read as note lengths now
   level: number?,                                     -- from source
   series: { number }?,
   time: number?,                                      -- seconds (only when animated)
@@ -543,11 +573,22 @@ declare Component: {
   -- moving parts into separate components.
   -- kind "knob": vertical drag edits `bind` (shift = fine, double-click = reset);
   -- kind "button": calls on_click(state, props).
+  -- For a `bind` that is a choice (p.options, p.choice): kind "toggle" (a click picks the next
+  -- option: flips a switch), "pills" (the box is split evenly along its longer side, one part
+  -- per option in order: a click picks that part's), "select" (a click opens the shell's palette
+  -- of all options under the component). The wheel steps all three. The component draws the
+  -- closed state itself. An LED needs no kind: any component reading a switch's p.heard (on
+  -- when > 0.5, also when a macro turns it on) or a `source`'s p.level.
   define: <P>(def: {
     name: string,
-    kind: ("knob" | "button")?,
+    kind: ("knob" | "button" | "toggle" | "pills" | "select")?,
     size: { number }?,                         -- { w, h }
     animated: boolean?,
+    -- soft = blur radius (logical units) for the whole component: it is drawn small, blurred
+    -- (Kawase) and stretched back up by the GPU. Far cheaper than SVG.blur for big, moving glows
+    -- and backgrounds (the cost doesn't grow with the radius; it shrinks). Fine detail is lost:
+    -- keep sharp things in other components.
+    soft: number?,
     on_click: ((state: { [string]: any }, props: P) -> ())?,
     render: (p: Props<P>) -> Part,
   }) -> Component<P>,

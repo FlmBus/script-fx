@@ -31,7 +31,7 @@ fn peak_db(frames: &[Frame]) -> f32 {
 }
 
 fn main() {
-    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../patches"));
+    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-patches"));
     let input = bass_line(20.0);
     println!("input: 20 s synthetic bass, peak {:.1} dBFS\n", peak_db(&input));
     for dir in patch::discover(&root) {
@@ -76,7 +76,7 @@ fn stats(frames: &[Frame]) -> (f32, f32, f32, f32) {
 }
 
 fn sweep(input: &[Frame]) {
-    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../patches"));
+    let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-patches"));
     let p = Patch::load(root.join("bass-helper")).unwrap();
     println!("\nBass Helper macro sweeps (others at default):");
     println!("{:<12} {:>5}  {:>7} {:>7} {:>6} {:>10}", "macro", "value", "peak", "rms", "crest", "brightness");

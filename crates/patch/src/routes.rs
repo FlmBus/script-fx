@@ -112,9 +112,15 @@ impl Patch {
     }
 
     /// Adds a route with the source's default settings. `None`: it exists already, the source or
-    /// destination is unknown, or it's a macro → macro route (macros only drive params).
+    /// destination is unknown, it's a macro → macro route (macros only drive params), or the
+    /// destination is a switch nothing may move (`ParamSpec::fixed`).
     pub fn add_route(&mut self, source: RouteSource, destination: ModDestination) -> Option<Route> {
         if self.find_route(source, &destination).is_some() {
+            return None;
+        }
+        if let ModDestination::Param(id) = &destination
+            && self.param_index(id).is_some_and(|i| self.params[i].fixed)
+        {
             return None;
         }
         let settings = source.default_settings();

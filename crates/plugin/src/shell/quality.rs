@@ -93,9 +93,43 @@ pub fn register_clock() {
     let _ = CLOCK.set(std::thread::current());
 }
 
-/// Sleeps until the next frame is due, or until [`note_activity`] ends an idle stretch.
-pub fn wait() {
-    std::thread::park_timeout(frame_interval());
+/// Frames on screen so far (the renderer reports each one, `diag::on_frame`).
+static PRESENTED: AtomicU64 = AtomicU64::new(0);
+
+/// How long the clock waits for the last tick's frame to reach the screen before it ticks anyway
+/// (a hidden window may present nothing; the clock keeps going, slowly).
+const BACKLOG_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// A frame reached the screen.
+pub fn note_presented() {
+    PRESENTED.fetch_add(1, Ordering::Relaxed);
+    if let Some(clock) = CLOCK.get() {
+        clock.unpark();
+    }
+}
+
+pub fn presented() -> u64 {
+    PRESENTED.load(Ordering::Relaxed)
+}
+
+/// Sleeps until the next frame is due: a frame interval after the last tick, sooner when
+/// [`note_activity`] ends an idle stretch — but never before the last tick's frame is on screen
+/// (or [`BACKLOG_TIMEOUT`] passed). Without that, ticks that take longer to handle than the
+/// interval (a slow machine, a debug build, a heavy patch surface) queued up faster than they
+/// were handled, and iced_baseview, which draws only once its message queue is empty, never drew:
+/// the window froze while its state kept updating (found 2026-11-29 with the Visualizer in a
+/// debug build: 42 ms per update at a 16.7 ms clock, two frames in 30 s).
+pub fn wait(last_tick: Instant, presented_at_tick: u64) {
+    loop {
+        let now = Instant::now();
+        let due = last_tick + frame_interval();
+        let shown = presented() != presented_at_tick;
+        let until = if shown { due } else { due.max(last_tick + BACKLOG_TIMEOUT) };
+        if now >= until {
+            return;
+        }
+        std::thread::park_timeout(until - now);
+    }
 }
 
 
@@ -126,6 +160,9 @@ pub fn fingerprint(values: &patch::Values, surface_rasters: usize, extra: &[f32]
     };
     mix(values.meter_in.to_bits());
     mix(values.meter_out.to_bits());
+    for v in values.bands.iter().chain(values.hits.iter()) {
+        mix(v.to_bits());
+    }
     for v in values.modulators.iter().chain(values.modulator_phases.iter()).chain(values.blocks.iter()) {
         mix(v.to_bits());
     }

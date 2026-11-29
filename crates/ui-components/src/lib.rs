@@ -26,6 +26,7 @@ use std::time::Instant;
 use mlua::{Function, Lua, Table, Value};
 
 pub mod glyph_font;
+mod soft;
 use resvg::usvg::{ImageHrefResolver, fontdb};
 use resvg::{tiny_skia, usvg};
 
@@ -98,13 +99,20 @@ impl Rect {
 }
 
 /// Value of a bound parameter/macro, provided by the shell.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Bound {
     /// Normalized 0..1.
     pub value: f32,
     pub display: String,
     /// Driven by a macro (not directly editable).
     pub locked: bool,
+    /// A choice (a choice or switch param, or a macro that steps one): its options' labels, in
+    /// order, and which is picked now (0-based). Empty for a knob.
+    pub options: Vec<String>,
+    pub index: usize,
+    /// Normalized value after modulation (macros, modulators): what is heard. For a macro, its
+    /// value with its own modulation.
+    pub heard: f32,
 }
 
 pub struct Inputs<'a> {
@@ -162,9 +170,14 @@ struct Node {
     state: Table,
     kind: Option<String>,
     bind: Option<String>,
+    /// A timed knob: its block's `synced` switch (the component gets `p.synced`; the knob's
+    /// value text is then a note length, the bind stays).
+    synced: Option<String>,
     source: Option<String>,
     series: Option<String>,
     animated: bool,
+    /// Blur radius (logical units) for the whole layer: rasterised small + Kawase (`soft.rs`).
+    soft: f32,
     local: Rect,
     abs: Rect,
     input_fp: Option<u64>,
@@ -296,9 +309,11 @@ impl Ui {
             state: self.lua.create_table().expect("lua table"),
             kind: None,
             bind: None,
+            synced: None,
             source: None,
             series: None,
             animated: false,
+            soft: 0.0,
             local: Rect::default(),
             abs: Rect::default(),
             input_fp: None,
@@ -329,10 +344,15 @@ impl Ui {
         };
         n.kind = n.def.get::<Option<String>>("kind").ok().flatten();
         n.bind = reference(&props, "bind");
+        n.synced = reference(&props, "synced");
         n.source = reference(&props, "source");
         n.series = props.get::<Option<String>>("series").ok().flatten();
         n.animated = n.def.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false)
             || props.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false);
+        n.soft = props.get::<Option<f32>>("soft").ok().flatten()
+            .or(n.def.get::<Option<f32>>("soft").ok().flatten())
+            .unwrap_or(0.0)
+            .clamp(0.0, 200.0);
         n.props = props;
     }
 
@@ -355,6 +375,7 @@ impl Ui {
         n.changed = false;
         n.abs = Rect { x: parent.x + n.local.x, y: parent.y + n.local.y, w: n.local.w, h: n.local.h };
 
+        let synced = n.synced.as_deref().map(|s| (inputs.bound)(s).is_some_and(|b| b.value > 0.5));
         let bound = n.bind.as_deref().and_then(|b| (inputs.bound)(b));
         let interactive = n.kind.is_some();
         let hover = interactive && inputs.hover == Some(n.id);
@@ -366,8 +387,9 @@ impl Ui {
         let mut h = DefaultHasher::new();
         n.props_fp.hash(&mut h);
         if let Some(b) = &bound {
-            (b.value.to_bits(), &b.display, b.locked).hash(&mut h);
+            (b.value.to_bits(), b.heard.to_bits(), &b.display, b.locked, &b.options, b.index).hash(&mut h);
         }
+        synced.hash(&mut h);
         (hover, active).hash(&mut h);
         level.map(|l| (l * 2000.0).round() as i32).hash(&mut h);
         if let Some(s) = &series {
@@ -382,7 +404,7 @@ impl Ui {
 
         if n.input_fp != Some(fp) {
             n.input_fp = Some(fp);
-            self.render_node(n, bound, hover, active, level, series, time, &theme, depth);
+            self.render_node(n, bound, synced, hover, active, level, series, time, &theme, depth);
         }
         if n.svg_dirty || (n.pixmap.is_some() && n.raster_scale != scale) {
             self.rasterize(n, scale);
@@ -403,6 +425,7 @@ impl Ui {
         &mut self,
         n: &mut Node,
         bound: Option<Bound>,
+        synced: Option<bool>,
         hover: bool,
         active: bool,
         level: Option<f32>,
@@ -423,6 +446,14 @@ impl Ui {
                 p.set("value", b.value)?;
                 p.set("display", b.display.as_str())?;
                 p.set("locked", b.locked)?;
+                p.set("heard", b.heard)?;
+                if !b.options.is_empty() {
+                    p.set("options", self.lua.create_sequence_from(b.options.iter().map(String::as_str))?)?;
+                    p.set("choice", b.index + 1)?;
+                }
+            }
+            if let Some(on) = synced {
+                p.set("synced", on)?;
             }
             p.set("hover", hover)?;
             p.set("dragging", active)?;
@@ -546,10 +577,18 @@ impl Ui {
         // runaway component from producing a huge layer. Hit testing stays the component box.
         // Never past the surface's own edges, though: a full-size background with blur or shadow
         // filters (Junkyard) would otherwise smear outside the panel, over the shell.
+        // A soft layer spreads by its radius (and twice that, for the blur to fade out), and is
+        // rasterised at a small scale (`soft::raster_scale`).
         const OVERFLOW: f32 = 32.0;
-        let (left, top) = ((-OVERFLOW).max(-n.abs.x), (-OVERFLOW).max(-n.abs.y));
-        let (right, bottom) = ((w + OVERFLOW).min(WIDTH - n.abs.x), (h + OVERFLOW).min(HEIGHT - n.abs.y));
-        let bbox = tree.root().abs_layer_bounding_box();
+        let spread = 2.0 * n.soft;
+        let overflow = OVERFLOW.max(spread);
+        let full_scale = scale;
+        let scale = if n.soft > 0.0 { soft::raster_scale(n.soft, scale) } else { scale };
+        let (left, top) = ((-overflow).max(-n.abs.x), (-overflow).max(-n.abs.y));
+        let (right, bottom) = ((w + overflow).min(WIDTH - n.abs.x), (h + overflow).min(HEIGHT - n.abs.y));
+        let bbox = tree.root().abs_layer_bounding_box().map(|b| {
+            tiny_skia::NonZeroRect::from_ltrb(b.left() - spread, b.top() - spread, b.right() + spread, b.bottom() + spread).unwrap_or(b)
+        });
         let (cx0, cy0, cx1, cy1) = match bbox {
             Some(b) => (
                 ((b.left().max(left) * scale).floor() / scale),
@@ -580,6 +619,9 @@ impl Ui {
             tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, -cx0 * scale, -cy0 * scale),
             &mut pm.as_mut(),
         );
+        if n.soft > 0.0 {
+            soft::kawase(&mut pm);
+        }
         let t2 = Instant::now();
         self.stats.parse_us += (t1 - t0).as_secs_f32() * 1e6;
         self.stats.raster_us += (t2 - t1).as_secs_f32() * 1e6;
@@ -587,7 +629,7 @@ impl Ui {
         self.stats.raster_px += (pw * ph) as usize;
         n.raster_us = (t2 - t0).as_secs_f32() * 1e6;
         n.pixmap = Some(pm);
-        n.raster_scale = scale;
+        n.raster_scale = full_scale;
         n.changed = true;
     }
 

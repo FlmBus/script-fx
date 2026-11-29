@@ -174,6 +174,10 @@ local Component = {}
 function Component.define(def)
   if type(def) ~= "table" then error("Component.define expects a table { name = ..., render = function(p) ... end }", 2) end
   if type(def.render) ~= "function" then error("Component.define: needs a render(p) function", 2) end
+  local KINDS = { knob = true, button = true, toggle = true, pills = true, select = true }
+  if def.kind ~= nil and not KINDS[def.kind] then
+    error(string.format('Component.define: kind must be "knob", "button", "toggle", "pills" or "select", got %s', tostring(def.kind)), 2)
+  end
   if def.new ~= nil then error("Component.define: 'new' is reserved", 2) end
   def.__is_component = true
   def.new = function(props)
@@ -189,9 +193,14 @@ function Component.define(def)
       error(string.format("%s.new: 'bind' must be a Macro or Param, got %s", name,
         type(bind) == "string" and string.format("the string %q", bind) or type(bind)), 2)
     end
+    -- a timed knob: its block's `synced` switch
+    local r = props.synced
+    if r ~= nil and not (type(r) == "table" and type(r.__ref) == "string" and r.__ref:sub(1, 6) == "param.") then
+      error(string.format("%s.new: 'synced' must be a Param (block.params.synced), got %s", name, type(r)), 2)
+    end
     if source ~= nil and not (type(source) == "table" and type(source.__ref) == "string"
                               and source.__ref:sub(1, 6) == "meter.") then
-      error(string.format("%s.new: 'source' must be a metered block (compressor, rider, transient) or Meters.IN / Meters.OUT", name), 2)
+      error(string.format("%s.new: 'source' must be a metered block (compressor, rider, transient) or one of Meters (IN, OUT, LOW, LOW_HIT, …)", name), 2)
     end
     return { __component = def, props = props or {} }
   end

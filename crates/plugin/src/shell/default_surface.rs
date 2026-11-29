@@ -4,26 +4,30 @@
 //!
 //! The cells are plain knob cells (`knob::Param`, no macro yellow: here the macros are simply the
 //! patch's controls), scaled up; input as everywhere (drag, Shift, wheel, double-click,
-//! right-click to type).
+//! right-click to type). A macro that steps a choice (its first target is a choice or switch
+//! param, `Patch::choice_view`) shows as that choice instead: a switch, pills, or a select whose
+//! palette takes the macros' place until something is picked.
 //!
 //! Styled by the patch's theme, like its library card: `colors.bg` the ground, `colors.accent`
 //! the lit ticks and pointers, `colors.ink` the labels (else a light tint of the accent), the
 //! title is the patch's logo or its name in `fonts.title`.
 //!
 
-use patch::{Patch, Values};
+use patch::{Patch, Source, Values};
 
 use super::brand::{self, Brand};
-use super::{knob, routing, session, theme};
+use super::{choice, knob, routing, session, theme};
 use nice_plug_iced::iced::{
-    Border, Center, Color, Element, Fill, Padding, Theme,
+    Border, Center, Color, Element, Fill, Padding, Size, Theme,
     widget::{Column, Row, column, container, text},
 };
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Input on a macro knob (slot).
+    /// Input on a macro knob (slot). A pick on a choice macro comes as a `Step`.
     Macro(usize, knob::KnobEvent),
+    /// Open (macro slot) or close a select's palette.
+    Select(Option<usize>),
 }
 
 impl From<(usize, knob::KnobEvent)> for Message {
@@ -40,7 +44,8 @@ const BOTTOM_CLEARANCE: f32 = 24.0;
 
 /// `brand`: the patch's title font / logo, as the library loaded them.
 /// `drop`: a modulator is being dragged (its colour): the macro knobs take it.
-pub fn view<'a>(patch: &'a Patch, brand: Option<&'a Brand>, values: &'a Values, drop: Option<Color>) -> Element<'a, Message> {
+/// `select`: the macro whose select's palette is open.
+pub fn view<'a>(patch: &'a Patch, brand: Option<&'a Brand>, values: &'a Values, drop: Option<Color>, select: Option<usize>) -> Element<'a, Message> {
     let colour = |name: &str| session::hex(patch.theme.color(name));
     let bg = colour("bg").unwrap_or(theme::c().frame_raised);
     let accent = colour("accent").unwrap_or(theme::c().frame_ink);
@@ -52,7 +57,11 @@ pub fn view<'a>(patch: &'a Patch, brand: Option<&'a Brand>, values: &'a Values, 
         None => text(&patch.name).size(18).font(theme::font::SANS_SEMIBOLD).color(accent).into(),
     };
 
-    let body: Element<'a, Message> = if patch.macros.is_empty() {
+    let open = select.and_then(|slot| Some((slot, patch.choice_view(&Source::Macro(slot), values)?)));
+    let body: Element<'a, Message> = if let Some((slot, c)) = open {
+        let picks = c.values.clone();
+        choice::palette(&patch.macros[slot].name, &c.options, c.current, Size::new(520.0, 220.0), move |k| Message::Macro(slot, knob::KnobEvent::Step(picks[k])), Message::Select(None))
+    } else if patch.macros.is_empty() {
         text("This patch has no macros. Its knobs are on the blocks (Chain).").size(12.5).color(theme::alpha(ink, 0.6)).into()
     } else {
         // Up to two rows at 1.6×; more (up to 16 macros = four rows) smaller.
@@ -62,11 +71,26 @@ pub fn view<'a>(patch: &'a Patch, brand: Option<&'a Brand>, values: &'a Values, 
         for chunk in slots.chunks(PER_ROW) {
             let cells = chunk.iter().map(|&slot| {
                 let v = values.macros[slot];
+                if let Some(c) = patch.choice_view(&Source::Macro(slot), values) {
+                    let on_open = (choice::style(&c.options) == choice::Style::Select).then_some(Message::Select(Some(slot)));
+                    let picks = c.values.clone();
+                    return choice::cell_scaled(
+                        choice::Cell {
+                            label: patch.macros[slot].name.clone(),
+                            options: c.options,
+                            current: c.current,
+                            on_pick: Box::new(move |k| Message::Macro(slot, knob::KnobEvent::Step(picks[k]))),
+                            on_open,
+                            colours: Some(colours),
+                        },
+                        scale,
+                    );
+                }
                 knob::param_cell_scaled(
                     knob::Param {
                         index: slot,
                         label: &patch.macros[slot].name,
-                        value_text: patch.macro_text(slot, v),
+                        value_text: patch.macro_text_in(slot, v, values),
                         value: v,
                         effective: routing::macro_effective(patch, values, slot),
                         default: patch.macro_default(slot),

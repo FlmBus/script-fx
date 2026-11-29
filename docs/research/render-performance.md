@@ -231,6 +231,23 @@ are animating and the editor stays at the full rate — which is correct, but it
 helps when the transport is stopped or the plugin is suspended. If that turns out to matter, the
 refinement is to ask what is actually *visible* rather than what changed.
 
+## The frame clock starved the window (fixed 2026-11-29)
+
+Found with the Visualizer in a debug build: its surface update took ~42 ms while the frame clock
+ticked every 16.7 ms. iced_baseview draws only after it has handled every queued message, so with
+ticks arriving faster than they were handled it never drew: the state kept updating (24 updates a
+second), the window showed two frames in 30 s. Nothing was "stuck", so the stall watchdog stayed
+quiet. Tape Glow in the same build was partly hit (6.9 fps). Any machine where a tick costs more
+than the frame interval is exposed, release builds included.
+
+Fix (`shell/quality.rs` `wait`, `shell::frames`): the clock sends the next tick only once the last
+tick's frame is on screen (`diag::on_frame` counts presented frames, `quality::note_presented`
+wakes the clock), or after 250 ms (a hidden window presents nothing; the clock goes on slowly).
+After: the debug Visualizer draws (2.9 fps on the software renderer instead of freezing), Tape
+Glow 6.9 → 17.4 fps in the same debug build. On a slow machine the editor now degrades to a lower
+frame rate instead of freezing. Possibly related to the Windows stutter reports: worth a look in
+their logs.
+
 ## Next
 
 1. Run the `render-check` matrix on Windows and on the Mac; read the `gpu:` block, the frame lines

@@ -15,6 +15,7 @@
 mod fx;
 pub use fx::comp_static;
 mod linear;
+pub mod bands;
 pub mod modulators;
 mod oversample;
 pub mod preview;
@@ -95,6 +96,9 @@ pub(crate) struct P {
     src: Src,
     cur: f32,
     init: bool,
+    /// Jumps instead of gliding: a choice or a switch (gliding would pass through the options
+    /// in between).
+    steps: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -106,12 +110,18 @@ enum Src {
 impl P {
     /// Follows a param (a block setting).
     pub(crate) fn param(r: ParamRef) -> Self {
-        P { src: Src::Param(r.0), cur: 0.0, init: false }
+        P { src: Src::Param(r.0), cur: 0.0, init: false, steps: false }
+    }
+
+    /// Follows a param; a choice or switch (`ParamSpec::options`) or a stepped knob jumps.
+    pub(crate) fn of(r: ParamRef, params: &[patch::ParamSpec]) -> Self {
+        let steps = params.get(r.0).is_some_and(|s| !s.options.is_empty() || s.step.is_some());
+        P { steps, ..P::param(r) }
     }
 
     /// A fixed value (e.g. the 0 dB gain of a plain filter).
     pub(crate) fn constant(c: f32) -> Self {
-        P { src: Src::Const(c), cur: c, init: false }
+        P { src: Src::Const(c), cur: c, init: false, steps: false }
     }
 
     pub(crate) fn update(&mut self, ctx: &Ctx) -> f32 {
@@ -119,7 +129,7 @@ impl P {
             Src::Const(c) => c,
             Src::Param(i) => ctx.values[i],
         };
-        if self.init {
+        if self.init && !self.steps {
             self.cur += ctx.k * (target - self.cur);
         } else {
             self.cur = target;
@@ -599,7 +609,7 @@ fn oversampling_of(b: &BlockSpec, sr: f32) -> usize {
 }
 
 fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize, meter: &mut usize) -> Node {
-    let p = |r: &ParamRef| P::param(*r);
+    let p = |r: &ParamRef| P::of(*r, params);
     fn next_meter(meter: &mut usize) -> usize {
         let m = *meter;
         *meter += 1;

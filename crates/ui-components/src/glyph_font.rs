@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn svg_font_renders_glyphs_with_kerning_and_colour() {
-        let dir = repo().join("patches/clean-gain");
+        let dir = repo().join("test-patches/clean-gain");
         let f = GlyphFont::load(&dir.join("fonts/clean-line.svg"), &dir).unwrap();
         let pm = f.render("Clean Gain", 40.0, tiny_skia::Color::from_rgba8(255, 0, 0, 255)).unwrap();
         assert!(pm.width() > 150 && pm.height() >= 40, "{}x{}", pm.width(), pm.height());
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn bmfont_renders_from_the_atlas() {
-        let dir = repo().join("patches/junkyard-amp");
+        let dir = repo().join("test-patches/junkyard-amp");
         let f = GlyphFont::load(&dir.join("fonts/label-tape.fnt"), &dir).unwrap();
         let pm = f.render("Junkyard Amp", 36.0, tiny_skia::Color::BLACK).unwrap();
         assert_eq!(pm.height(), 36);

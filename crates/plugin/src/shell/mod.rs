@@ -62,7 +62,7 @@ mod press;
 mod session;
 mod settings;
 mod sheet;
-mod quality;
+pub(crate) mod quality;
 mod slide;
 mod stage;
 mod default_surface;
@@ -196,6 +196,8 @@ pub struct Shell {
     /// The values the last frame drew from (`quality::fingerprint`): when they stop changing and
     /// nothing else happens, the editor idles.
     fingerprint: u64,
+    /// The default surface's open select (macro slot).
+    default_select: Option<usize>,
     /// The open value entry (right-click on a knob).
     entry: Option<entry::Entry>,
     /// A shell knob or meta knob is being dragged (the cursor is hidden meanwhile).
@@ -296,6 +298,7 @@ impl Shell {
             tasks: Vec::new(),
             dev_rescale: std::env::var("SCRIPTFX_DEV_RESCALE").ok().and_then(|s| s.parse().ok()).map(|v| (Instant::now() + Duration::from_secs(1), v)),
             fingerprint: 0,
+            default_select: None,
         }
     }
 
@@ -427,6 +430,21 @@ impl Shell {
                     // Dev aid: SCRIPTFX_DEV_SURFACE=chain|matrix starts on that surface.
                     if let Some(id) = std::env::var("SCRIPTFX_DEV_SURFACE").ok().and_then(|k| viewport::SurfaceId::from_key(&k)) {
                         self.surface = id;
+                    }
+                    // Dev aid: SCRIPTFX_DEV_BLOCK=<block id>[:<page>[:<select>]] opens that block's
+                    // modal on the chain surface (a page of its controls, a select's palette).
+                    if let Ok(spec) = std::env::var("SCRIPTFX_DEV_BLOCK") {
+                        let mut parts = spec.split(':');
+                        if let Some(id) = parts.next().filter(|s| !s.is_empty()) {
+                            if let Some(chain) = viewport::SurfaceId::from_key("chain") {
+                                self.surface = chain;
+                            }
+                            self.chain.open_modal(id.to_string(), now);
+                            if let Some(page) = parts.next().and_then(|p| p.parse().ok()) {
+                                self.chain.set_page(page);
+                            }
+                            self.chain.set_select(parts.next().and_then(|p| p.parse().ok()));
+                        }
                     }
                     // Dev aid: SCRIPTFX_DEV_AUTOLISTEN=10 starts a 10 s listen right away.
                     if let Some(s) = std::env::var("SCRIPTFX_DEV_AUTOLISTEN").ok().and_then(|s| s.parse::<f32>().ok()) {
@@ -576,7 +594,8 @@ impl Shell {
                 }
                 notch::Message::Save => {
                     let name = self.session.snapshot(&params);
-                    if name == crate::snapshots::INIT {
+                    // Init and the patch's own snapshots are read-only: Save asks for a name.
+                    if name == crate::snapshots::INIT || self.session.is_factory(&name) {
                         self.open_naming(snapshot_menu::Purpose::SaveAs, String::new());
                     } else {
                         // Saving over the selected snapshot.
@@ -606,7 +625,13 @@ impl Shell {
                     d.at = Some(p);
                 }
             }
-            Message::DefaultSurface(default_surface::Message::Macro(slot, e)) => self.macro_knob(slot, e, &params, &shared),
+            Message::DefaultSurface(default_surface::Message::Macro(slot, e)) => {
+                if matches!(e, knob::KnobEvent::Step(_)) {
+                    self.default_select = None;
+                }
+                self.macro_knob(slot, e, &params, &shared)
+            }
+            Message::DefaultSurface(default_surface::Message::Select(s)) => self.default_select = s,
             Message::Chat(msg) => match self.chat.update(msg) {
                 Some(chat::Event::Close) => self.open_sheet(None),
                 Some(chat::Event::Send(text)) => {
@@ -745,8 +770,18 @@ impl Shell {
                     self.chain.walk(forward, &cur.patch.chain, editor_height, self.now);
                 }
             }
-            Message::Chain(chain_surface::Message::Knob(i, e)) => self.param_knob(i, e, &params, &shared),
-            Message::Chain(chain_surface::Message::Choice(pick)) => self.session.set_choice(&params, pick),
+            Message::Chain(chain_surface::Message::Knob(i, e)) => {
+                // a pick from a select's palette closes it
+                if matches!(e, knob::KnobEvent::Step(_)) {
+                    self.chain.set_select(None);
+                }
+                self.param_knob(i, e, &params, &shared)
+            }
+            Message::Chain(chain_surface::Message::Choice(pick)) => {
+                self.chain.set_select(None);
+                self.session.set_choice(&params, pick)
+            }
+            Message::Chain(chain_surface::Message::Select(s)) => self.chain.set_select(s),
             Message::Chain(chain_surface::Message::Page(i)) => self.chain.set_page(i),
             Message::Entry(entry::Message::Edit(text)) => {
                 if let Some(e) = &mut self.entry {
@@ -1390,7 +1425,7 @@ impl Shell {
         let notch = notch::view(notch::Props {
             snapshot: snapshot.clone(),
             modified: self.session.modified,
-            can_step: !self.session.snapshot_names().is_empty(),
+            can_step: self.session.snapshot_cycle().len() > 1,
             menu_open: self.snapshot_menu.is_some(),
             sync: if self.session.error.is_some() { notch::Sync::Error } else { notch::Sync::Ok },
             bypassed: self.plugin.params.bypass.value(),
@@ -1419,7 +1454,7 @@ impl Shell {
                 Some(surface) => (stage::view(surface, bg).map(Message::PatchSurface), bg),
                 None => {
                     let brand = self.session.library.iter().find(|p| p.folder == cur.folder).map(|p| &p.brand);
-                    (default_surface::view(&cur.patch, brand, &self.session.values, self.source_drag.as_ref().and_then(routing::SourceDrag::macro_drop)).map(Message::DefaultSurface), bg)
+                    (default_surface::view(&cur.patch, brand, &self.session.values, self.source_drag.as_ref().and_then(routing::SourceDrag::macro_drop), self.default_select).map(Message::DefaultSurface), bg)
                 }
             },
         };
@@ -1499,7 +1534,7 @@ impl Shell {
     fn snapshot_menu_layer(&self, current: &str) -> Option<Element<'_, Message>> {
         let menu = self.snapshot_menu.as_ref()?;
         let cycle = self.session.snapshot_cycle();
-        let card = menu.view(cycle, current, self.session.modified).map(Message::SnapshotMenu);
+        let card = menu.view(cycle, current, self.session.modified, self.session.is_factory(current)).map(Message::SnapshotMenu);
         Some(
             container(card)
                 .width(Fill)
@@ -1653,13 +1688,16 @@ fn frames() -> impl Stream<Item = Instant> {
     std::thread::spawn(move || {
         let forced = std::env::var("SCRIPTFX_FRAME_US").ok().and_then(|v| v.parse().ok());
         quality::register_clock();
+        let (mut tick, mut shown) = (Instant::now(), quality::presented());
         loop {
             match forced {
                 Some(us) => std::thread::sleep(Duration::from_micros(us)),
-                // Waits out the frame, or less when the editor is woken from idle.
-                None => quality::wait(),
+                // Waits out the frame (less when the editor is woken from idle), and for the last
+                // tick's frame to be on screen.
+                None => quality::wait(tick, shown),
             }
-            if let Err(e) = tx.try_send(Instant::now()) {
+            (tick, shown) = (Instant::now(), quality::presented());
+            if let Err(e) = tx.try_send(tick) {
                 if e.is_disconnected() {
                     break;
                 }

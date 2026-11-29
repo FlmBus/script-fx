@@ -4,7 +4,7 @@
 use patch::chain::{BlockKind, ReverbSpec};
 
 use super::pitch::PitchCore;
-use super::{Allpass, Args, Fx, Line, mix, pct, time_ms};
+use super::{Allpass, Args, Fx, Line, Timed, mix, pct, time_ms};
 use crate::{Ctx, Frame, Node, P, chain_latency, coef, process_nodes};
 
 /// Longest delay time, ms.
@@ -12,12 +12,11 @@ const DELAY_MAX_MS: f32 = 4000.0;
 
 pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx> {
     match kind {
-        BlockKind::Delay { time, sync, feedback, mix, pingpong, feedback_chain } => {
+        BlockKind::Delay { time, synced, feedback, mix, pingpong, feedback_chain } => {
             let chain = crate::build_nodes(&feedback_chain.0, a.params, a.sr, a.max_frames, meter);
             let max = a.samples(DELAY_MAX_MS) + a.max_frames;
             Box::new(Delay {
-                time: a.p(time),
-                sync: *sync,
+                time: a.timed(time, synced),
                 feedback: a.p(feedback),
                 mix: a.p(mix),
                 pingpong: *pingpong,
@@ -36,8 +35,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx
 }
 
 struct Delay {
-    time: P,
-    sync: Option<f32>,
+    time: Timed,
     feedback: P,
     mix: P,
     pingpong: bool,
@@ -58,7 +56,7 @@ impl Fx for Delay {
         // repeat L samples late: it is written L samples into the past (not read
         // yet as long as the delay ≥ L + one block), so the repeats stay on time.
         let lat = self.chain_latency;
-        let ms = time_ms(self.time.update(ctx), self.sync, ctx.tempo).clamp(1.0, DELAY_MAX_MS);
+        let ms = { let (ms, sync) = self.time.read(ctx); time_ms(ms, sync, ctx.tempo) }.clamp(1.0, DELAY_MAX_MS);
         let min = (lat + n) as f32;
         let target = (ms * 0.001 * ctx.sr).clamp(min, self.lines[0].max_delay() - n as f32);
         if self.cur.is_nan() {

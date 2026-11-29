@@ -55,7 +55,7 @@ fn surface(dir: &Path) -> Vec<String> {
     };
     let mut out = Vec::new();
     for v in [0.0, 0.5, 1.0] {
-        let bound = |_: &str| Some(Bound { value: v, display: format!("{v:.1}"), locked: false });
+        let bound = |_: &str| Some(Bound { value: v, display: format!("{v:.1}"), locked: false, ..Default::default() });
         ui.update(
             &Inputs { time: v, hover: None, active: None, bound: &bound, meter: &|_| Some(v), series: &|_| None },
             1.0,

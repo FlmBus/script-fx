@@ -30,6 +30,8 @@ pub enum Message {
     Choice(choice::Pick),
     /// Another group of controls (page index).
     Page(usize),
+    /// Open the palette of the select at this place on the page, or close it.
+    Select(Option<usize>),
 }
 
 impl From<choice::Pick> for Message {
@@ -91,6 +93,7 @@ pub fn view<'a>(
     drag: Option<&routing::SourceDrag>,
     title: bool,
     page: usize,
+    select: Option<usize>,
 ) -> Element<'a, Message> {
     let drop = drag.and_then(routing::SourceDrag::param_drop);
 
@@ -130,33 +133,17 @@ pub fn view<'a>(
     let display = block_display::display(patch, values, block, Size::new(display_width(n), BODY_H));
     let mut body = Row::new().push(display).spacing(GAP);
     if n > 0 {
-        let cells = groups[page].items.iter().map(move |item| match item {
-            block_groups::Item::Param(i) => {
-                let i = *i;
-                let spec = &patch.params[i];
-                // The knob edits its base value; routes modulate around it (the arc shows where to).
-                let v = values.base(i);
-                knob::param_cell(knob::Param {
-                    index: i,
-                    label: &spec.name,
-                    value_text: spec.display(v),
-                    value: v,
-                    effective: values.params.get(i).copied().unwrap_or(v),
-                    default: spec.normalize(spec.default_plain()),
-                    mods: routing::metas(patch, i).1,
-                    drop,
-                    modes: None,
-                    colours: None,
-                })
-            }
-            block_groups::Item::Choice(c) => {
-                let current = block.kind.choice(c.name).and_then(|v| c.index_of(&v)).unwrap_or(0);
-                choice::cell(choice::Cell { block: block.id.clone(), choice: c.clone(), current })
-            }
-        });
+        let items = &groups[page].items;
+        let cells = items.iter().enumerate().map(move |(pos, item)| cell(patch, values, block, item, pos, drop));
         let width = knobs_width(knob_columns(n));
-        let grid = Row::with_children(cells).spacing(CELL_GAP).wrap().vertical_spacing(CELL_GAP);
-        body = body.push(container(grid).width(width).height(BODY_H).center_y(BODY_H));
+        // An open select takes the column with its palette until something is picked.
+        let open = select.and_then(|pos| items.get(pos).and_then(|item| options(patch, values, block, item)).map(|o| (pos, o)));
+        if let Some((_, o)) = open {
+            body = body.push(choice::palette(&o.label, &o.options, o.current, Size::new(width, BODY_H), o.on_pick, Message::Select(None)));
+        } else {
+            let grid = Row::with_children(cells).spacing(CELL_GAP).wrap().vertical_spacing(CELL_GAP);
+            body = body.push(container(grid).width(width).height(BODY_H).center_y(BODY_H));
+        }
     }
     // Between the header and the body: the pages' pills, over the controls' column.
     let mut pills = Row::new().spacing(4).height(BODY_Y - HEADER_Y - HEADER_H).align_y(Center);
@@ -172,6 +159,94 @@ pub fn view<'a>(
         .height(SIZE.height)
         .padding(Padding { top: HEADER_Y, left: PAD, right: PAD, bottom: PAD })
         .into()
+}
+
+/// A control with options (a choice or toggle param, or a setting fixed at build time): what its
+/// cell and its palette show, and what a pick sends.
+struct Options<'a> {
+    label: String,
+    options: Vec<String>,
+    current: usize,
+    on_pick: Box<dyn Fn(usize) -> Message + 'a>,
+}
+
+fn options<'a>(patch: &'a Patch, values: &Values, block: &BlockSpec, item: &block_groups::Item) -> Option<Options<'a>> {
+    match item {
+        block_groups::Item::Param(i) => {
+            let (i, spec) = (*i, &patch.params[*i]);
+            if spec.control() == patch::Control::Knob {
+                return None;
+            }
+            let current = spec.option(spec.plain(values.base(i))).unwrap_or(0);
+            Some(Options {
+                label: spec.name.clone(),
+                options: spec.options.clone(),
+                current,
+                on_pick: Box::new(move |k| Message::Knob(i, knob::KnobEvent::Step(spec.option_norm(k)))),
+            })
+        }
+        block_groups::Item::Choice(c) => {
+            let current = block.kind.choice(c.name).and_then(|v| c.index_of(&v)).unwrap_or(0);
+            let (id, name, values) = (block.id.clone(), c.name, c.options.iter().map(|o| o.0.clone()).collect::<Vec<_>>());
+            Some(Options {
+                label: c.label.to_string(),
+                options: c.options.iter().map(|o| o.1.clone()).collect(),
+                current,
+                on_pick: Box::new(move |k| Message::Choice(choice::Pick { block: id.clone(), name, value: values[k].clone() })),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// One control's cell.
+fn cell<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, item: &block_groups::Item, pos: usize, drop: Option<nice_plug_iced::iced::Color>) -> Element<'a, Message> {
+    // A knob on param `i`; `modes` for a timed one.
+    let knob_cell = |i: usize, label: &'a str, modes: Option<knob::Modes<'a>>| {
+        let spec = &patch.params[i];
+        // The knob edits its base value; routes modulate around it (the arc shows where to).
+        let v = values.base(i);
+        knob::param_cell(knob::Param {
+            index: i,
+            label,
+            value_text: patch.param_text(i, v, values),
+            value: v,
+            effective: values.params.get(i).copied().unwrap_or(v),
+            default: spec.normalize(spec.default_plain()),
+            mods: routing::metas(patch, i).1,
+            drop,
+            modes,
+            colours: None,
+        })
+    };
+    if let Some(o) = options(patch, values, block, item) {
+        let on_open = (choice::style(&o.options) == choice::Style::Select).then_some(Message::Select(Some(pos)));
+        return choice::cell(choice::Cell { label: o.label, options: o.options, current: o.current, on_pick: o.on_pick, on_open, colours: None });
+    }
+    match item {
+        block_groups::Item::Param(i) => knob_cell(*i, &patch.params[*i].name, None),
+        // ms | ♪, like Serum's BPM switch: the knob (and whatever moves it) stays; in ♪ it is
+        // read as note lengths. The pills flip the block's `synced` switch.
+        block_groups::Item::Timed { value, synced } => {
+            let (value, synced) = (*value, *synced);
+            let on = values.base(synced) > 0.5;
+            let unit = if patch.params[value].unit == "Hz" { "Hz" } else { "ms" };
+            let modes = knob::Modes { labels: [unit, "♪"], second: on };
+            knob_cell(value, &patch.params[value].name, Some(modes)).map(move |m| match m {
+                Message::Knob(_, knob::KnobEvent::Mode(sync)) => Message::Knob(synced, knob::KnobEvent::Step(if sync { 1.0 } else { 0.0 })),
+                m => m,
+            })
+        }
+        block_groups::Item::Led { label, meter, kind } => {
+            let lit = kind.lit(values.blocks.get(*meter).copied().unwrap_or(0.0));
+            let colour = match kind {
+                block_groups::LedKind::Open => theme::c().led_ok,
+                block_groups::LedKind::Reducing => theme::c().led_reduce,
+            };
+            choice::led(choice::Led { label, lit, colour })
+        }
+        block_groups::Item::Choice(_) => unreachable!("choices have options"),
+    }
 }
 
 /// The title: LED and id at [`TITLE_SIZE`], [`TITLE_H`] tall. `alpha` 0 keeps its room

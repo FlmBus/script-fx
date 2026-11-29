@@ -4,7 +4,8 @@ name: Build & release
 # CLAP + standalone, log file + heartbeat, debug symbols, helper scripts; see
 # crates/plugin/src/diag.rs and .github/package/<platform>/).
 #
-# - any branch push / PR: tests, then the three packages as workflow artifacts (login needed);
+# - pull request: tests, then the three packages as workflow artifacts (login needed); other
+#   branch pushes don't build (a branch with a PR builds once, for the PR);
 # - push to main: also the rolling pre-release "nightly" (replaced on every push);
 # - tag v* (cut with `cargo xtask release`, README "Releasing"): also a release with that name,
 #   its notes from CHANGELOG.md. A tag that doesn't match the version in Cargo.toml fails the tests.
@@ -12,7 +13,7 @@ name: Build & release
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -37,7 +38,7 @@ jobs:
     name: Tests
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -55,7 +56,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
+      # the tools in mise.toml (luau-lsp: the patches' type check)
+      - uses: jdx/mise-action@v5
       - run: cargo test --workspace
+        env:
+          # here a missing luau-lsp is a failure, not a skipped type check
+          SCRIPTFX_REQUIRE_LUAU_LSP: '1'
 
   package:
     needs: test
@@ -70,7 +76,7 @@ jobs:
     name: Package ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -170,7 +176,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           path: assets

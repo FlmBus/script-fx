@@ -96,14 +96,21 @@ impl Display<'_> {
         self.values.params.get(r.0).copied().unwrap_or_else(|| spec.normalize(spec.default_plain()))
     }
 
-    /// A param's current plain value (after modulation).
+    /// A param's current plain value (after modulation). A synced timed knob: what its note is
+    /// in its unit at the host tempo (ms, Hz), so every display draws it as it plays.
     fn value(&self, r: &ParamRef) -> f32 {
-        self.patch.params[r.0].plain(self.norm(r))
+        let spec = &self.patch.params[r.0];
+        if self.patch.is_synced(r.0, self.values) {
+            let beats = patch::notes::NOTES[spec.note_at(self.norm(r))].1;
+            let tempo = if self.values.tempo > 0.0 { self.values.tempo } else { 120.0 };
+            return if spec.timed.as_ref().is_some_and(|t| t.rate) { tempo / 60.0 / beats } else { beats * 60_000.0 / tempo };
+        }
+        spec.plain(self.norm(r))
     }
 
-    /// A param's current value as it displays.
+    /// A param's current value as it displays (a synced timed knob: its note).
     fn show(&self, r: &ParamRef) -> String {
-        self.patch.params[r.0].display(self.norm(r))
+        self.patch.param_text(r.0, self.norm(r), self.values)
     }
 
     /// The block's live meter (0..1), if it has one.
@@ -131,11 +138,8 @@ impl Display<'_> {
                 show(&[("", &c.threshold), ("ratio ", &c.ratio), ("knee ", &c.knee)])
             }
             BlockKind::Limiter { ceiling, release, .. } => show(&[("ceiling ", ceiling), ("release ", release)]),
-            BlockKind::Delay { time, sync, feedback, pingpong, .. } => {
-                let step = match sync {
-                    Some(beats) => format!("every {} beat{}", trim(*beats), if *beats == 1.0 { "" } else { "s" }),
-                    None => format!("every {}", self.show(time)),
-                };
+            BlockKind::Delay { time, feedback, pingpong, .. } => {
+                let step = format!("every {}", self.show(time));
                 format!("{step} · feedback {}{}", self.show(feedback), if *pingpong { " · ping-pong" } else { "" })
             }
             k => live::caption(k, &|r| self.show(r), &self.values.tap).unwrap_or_else(|| params::caption(k, &|r| self.value(r), &|r| self.show(r))),
@@ -395,14 +399,11 @@ const TAPS_SECONDS: f32 = 4.0;
 /// The dry hit (grey) and the repeats on a fixed 0–4 s axis, each as high as it's loud; ping-pong
 /// alternates them above (left) and below (right) the line.
 fn taps(f: &mut Frame, plot: Plot, kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, tempo: f32) {
-    let BlockKind::Delay { time, sync, feedback, mix, pingpong, .. } = kind else { return };
+    let BlockKind::Delay { time, feedback, mix, pingpong, .. } = kind else { return };
     let a = params::inner(plot);
     let (fb, wet) = ((v(feedback) / 100.0).clamp(0.0, 1.0), (v(mix) / 100.0).clamp(0.0, 1.0));
-    let seconds = match sync {
-        Some(beats) => beats * 60.0 / tempo,
-        None => v(time) / 1000.0,
-    }
-    .max(0.001);
+    let _ = tempo; // a synced time arrives as ms already (`value`)
+    let seconds = (v(time) / 1000.0).max(0.001);
     for s in 0..=TAPS_SECONDS as usize {
         params::xtick(f, a, s as f32 / TAPS_SECONDS, &format!("{s} s"));
     }

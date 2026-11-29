@@ -23,9 +23,11 @@ crates/xtask         `cargo xtask bundle` (nice-plug-xtask), `cargo xtask releas
 vendor/nice-plug*    patched nice-plug (runtime parameter names), see vendor/nice-plug/PATCHES.md
 vendor/baseview      patched baseview (X11 frame pacing, app resize), see vendor/baseview/PATCHES.md
 vendor/iced_wgpu     patched iced_wgpu (frame timing, post-process pass for the zoom blur), see vendor/iced_wgpu/PATCHES.md
-patches/             factory patches: tape-glow, clean-gain, bass-helper (band split, live block meters),
-                     neon-saturator, junkyard-amp (component UI stress/fire tests), kitchen-sink (every
-                     block, every modulator, 12 macros; no surface of its own)
+patches/             factory patches: the standard library (docs/research/stdlib.md), being rebuilt; so far:
+                     air, bleed-gate, vocal-chain, bus-glue, throw-delay, tamer, visualizer
+                     (promises tested in crates/dsp/tests/stdlib.rs)
+test-patches/        test and UI fixture patches (the former factory set: tape-glow, clean-gain, bass-helper,
+                     neon-saturator, junkyard-amp, kitchen-sink), shipped with the CI packages
 patches/.types       Luau type definitions (scriptfx.d.luau) → type checking + autocomplete; doubles as API spec for an LLM
 ```
 
@@ -89,6 +91,7 @@ Without the plugin: `cargo run -p llm --example ask -- patches tape-glow "make i
 |---|---|
 | `SCRIPTFX_DEV_PATCH=<folder>` | a fresh instance loads this patch instead of starting empty |
 | `SCRIPTFX_DEV_SURFACE=chain` | start on that surface (`surface`, `chain`, `matrix`) |
+| `SCRIPTFX_DEV_BLOCK=echo:0:2` | open that block's modal on the chain surface (optionally a page of its controls, and the select at that place on it open) |
 | `SCRIPTFX_DEV_SHEET=chat\|controls\|settings\|library\|editor\|entry\|snapshots\|save` | open it at start (`editor`: LFO 1's, in the dock; `save`: the snapshot menu's name field) |
 | `SCRIPTFX_DEV_ZOOM_MS=2000` | slow down the chain → block modal zoom (default 280 ms) to look at it |
 | `SCRIPTFX_DEV_RESCALE=1.5` | set the UI scale 1 s after opening |
@@ -142,7 +145,8 @@ window manager required.
 and, if they pass, builds for Linux x86_64, Windows x86_64 and macOS universal: VST3 + CLAP +
 standalone, **diagnostics** on (`--features diagnostics`: a log file, see `crates/plugin/src/diag.rs`),
 debug symbols, test patches and per-platform helper scripts (`.github/package/<platform>/`:
-install, run the standalone, collect a report zip). Branch pushes: workflow artifacts. **Push to
+install, run the standalone, collect a report zip). Pull requests: workflow artifacts (other
+branch pushes don't build). **Push to
 `main`: the rolling pre-release
 [nightly](https://github.com/FlmBus/script-fx/releases/tag/nightly)** (no login needed to
 download). Tags `v*`: a release (see Releasing). macOS builds are ad-hoc signed (not notarized,
@@ -282,7 +286,8 @@ return { Panel = Panel }
   - *Editor / CI:* `luau-lsp` type-checks against `patches/.types/scriptfx.d.luau` (strict mode via
     `patches/.luaurc`): wrong prop types, missing props, a string where a Macro belongs, a
     non-metered block as `source`, typos in fields. `cargo test -p patch --test typecheck` runs it
-    (skipped if `luau-lsp` isn't installed). Components annotate their props:
+    (skipped if `luau-lsp` isn't installed; `mise install` installs the pinned version from
+    `mise.toml`, CI does the same and fails without it). Components annotate their props:
     `render = function(p: Props<{ label: string }>)`; own props must not reuse input names
     (`value`, `display`, `level`, …). Not caught: unknown *extra* props.
   - *Runtime:* everything is validated when the patch loads, errors point at the line: unknown

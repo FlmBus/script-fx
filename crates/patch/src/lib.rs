@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 pub mod chain;
 pub mod choices;
 pub mod locale;
+pub mod notes;
 pub mod routes;
 pub mod runtime;
 
@@ -73,6 +74,45 @@ pub struct ParamSpec {
     /// turns smoothly; values snap.
     #[serde(default)]
     pub step: Option<f32>,
+    /// A **choice**: the value is an index into these labels (min 0, max n − 1, step 1). Shown
+    /// by label; `["Off", "On"]` is a toggle. Empty = a knob.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// No macro, modulator or host automation may move it, only the user (a block's `synced`
+    /// switch, like Serum's BPM switch).
+    #[serde(default)]
+    pub fixed: bool,
+    /// A time or rate knob a `synced` switch re-reads as note lengths ([`Timed`]).
+    #[serde(default)]
+    pub timed: Option<Timed>,
+}
+
+/// A knob that can follow the host tempo: while its block's `synced` switch (param id) is on,
+/// its travel is read as the note lengths ([`notes::NOTES`]), slower to the left (a rate knob:
+/// slow → fast; a time knob: short → long, so the list reversed).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Timed {
+    pub synced: String,
+    #[serde(default)]
+    pub rate: bool,
+}
+
+/// A control seen as a choice ([`Patch::choice_view`]): its options, the one picked now, and the
+/// normalized value (of the param, or of the macro) that picks each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceView {
+    pub options: Vec<String>,
+    pub current: usize,
+    pub values: Vec<f32>,
+}
+
+/// How the shell shows a param: as a knob, a switch or a choice among options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Knob,
+    Toggle,
+    /// A choice of this many options.
+    Choice(usize),
 }
 
 /// Knob travel → value: even steps (`lin`), or even ratios (`log`: frequencies, times; needs
@@ -138,8 +178,44 @@ impl ParamSpec {
             None => v,
         }
     }
-    /// `"6.0 dB"`, `"40%"`, `"4.0:1"`: a space only before units that start with a letter.
+    /// A timed knob's note (index into [`notes::NOTES`]) at a normalized position.
+    pub fn note_at(&self, normalized: f32) -> usize {
+        let n = notes::NOTES.len();
+        let k = (normalized.clamp(0.0, 1.0) * (n - 1) as f32).round() as usize;
+        if self.timed.as_ref().is_some_and(|t| t.rate) { k } else { n - 1 - k }
+    }
+
+    /// The normalized position of a note on a timed knob (the middle of where it holds).
+    pub fn note_norm(&self, note: usize) -> f32 {
+        let n = notes::NOTES.len();
+        let k = if self.timed.as_ref().is_some_and(|t| t.rate) { note } else { n - 1 - note.min(n - 1) };
+        k as f32 / (n - 1) as f32
+    }
+
+    pub fn control(&self) -> Control {
+        match self.options.len() {
+            0 => Control::Knob,
+            2 if self.options[0] == "Off" && self.options[1] == "On" => Control::Toggle,
+            n => Control::Choice(n),
+        }
+    }
+
+    /// A choice's option at `plain` (rounded, clamped). `None` for a knob.
+    pub fn option(&self, plain: f32) -> Option<usize> {
+        (!self.options.is_empty()).then(|| (plain.round().max(0.0) as usize).min(self.options.len() - 1))
+    }
+
+    /// The normalized value of a choice's `k`-th option.
+    pub fn option_norm(&self, k: usize) -> f32 {
+        self.normalize(k as f32)
+    }
+
+    /// `"6.0 dB"`, `"40%"`, `"4.0:1"`: a space only before units that start with a letter; a
+    /// choice shows its option's label.
     pub fn display_plain(&self, plain: f32) -> String {
+        if let Some(k) = self.option(plain) {
+            return self.options[k].clone();
+        }
         let sep = if self.unit.starts_with(|c: char| c.is_alphabetic()) { " " } else { "" };
         format!("{:.*}{sep}{}", self.decimals, plain, self.unit)
     }
@@ -149,6 +225,17 @@ impl ParamSpec {
     /// Typed text → plain value in range: `"6"`, `"6 dB"`, `"-3,5"`, `"−12dB"`. `None` if there
     /// is no number.
     pub fn parse_plain(&self, text: &str) -> Option<f32> {
+        let t = text.trim();
+        if let Some(k) = self.options.iter().position(|o| o.eq_ignore_ascii_case(t)) {
+            return Some(k as f32);
+        }
+        if self.control() == Control::Toggle {
+            match t.to_ascii_lowercase().as_str() {
+                "1" | "on" | "yes" | "true" => return Some(1.0),
+                "0" | "off" | "no" | "false" => return Some(0.0),
+                _ => {}
+            }
+        }
         let v = parse_number(text)?;
         Some(self.snap(v.clamp(self.min.min(self.max), self.min.max(self.max))))
     }
@@ -426,7 +513,14 @@ pub enum Source {
     /// Meter of a chain block (index into [`Patch::meters`]), 0..1:
     /// compressors = gain reduction 0..24 dB; rider/transient = gain, 0.5 = unity.
     Block(usize),
+    /// The output's level in one of four bands (`dsp::bands::BANDS`), -60..0 dBFS as 0..1.
+    Band(usize),
+    /// A band's hit pulse 0..1 (jumps to the hit's strength, fades over 180 ms).
+    Hit(usize),
 }
+
+/// The band names in `Meters.LOW` … order, as in `meter.band.<name>` / `meter.hit.<name>`.
+pub const BANDS: [&str; 4] = ["low", "low_mid", "high_mid", "high"];
 
 /// The patch's design tokens (`theme` in `Patch.new`). `colors`, `fonts` and `images` are the
 /// patch's own names (fonts/images as paths relative to the patch folder); `library` overrides
@@ -504,6 +598,9 @@ pub struct Values {
     pub bases: Vec<f32>,
     pub meter_in: f32,
     pub meter_out: f32,
+    /// The output's four bands: levels (0..1 like the meters) and hit pulses 0..1.
+    pub bands: [f32; 4],
+    pub hits: [f32; 4],
     /// Block meters, index = [`Patch::meters`].
     pub blocks: Vec<f32>,
     /// Live unipolar `[0, 1]` outputs of Follow, LFO 1–3, Step (in [`ModulatorId::ALL`] order).
@@ -552,6 +649,8 @@ impl Values {
             Source::Param(i) => self.params.get(*i).copied().unwrap_or(0.0),
             Source::MeterIn => self.meter_in,
             Source::MeterOut => self.meter_out,
+            Source::Band(i) => self.bands[*i],
+            Source::Hit(i) => self.hits[*i],
             Source::Block(i) => self.blocks.get(*i).copied().unwrap_or(0.0),
         }
     }
@@ -580,6 +679,19 @@ pub struct Patch {
     pub theme: Theme,
     /// `Patch.new` got a `surface` (the patch's own UI, built by `ui_components::Ui`).
     pub has_surface: bool,
+    /// The patch's own snapshots (styles), in its order; listed after Init, read-only.
+    pub snapshots: Vec<FactorySnapshot>,
+}
+
+/// A snapshot the patch ships (`snapshots` in `Patch.new`): macro positions (normalized, by id)
+/// and knob values (plain, by param id). What it doesn't name is the patch's default.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct FactorySnapshot {
+    pub name: String,
+    #[serde(default)]
+    pub macros: BTreeMap<String, f32>,
+    #[serde(default)]
+    pub params: BTreeMap<String, f32>,
 }
 
 impl Patch {
@@ -598,6 +710,7 @@ impl Patch {
             meters: Vec::new(),
             theme: Theme::default(),
             has_surface: false,
+            snapshots: Vec::new(),
         }
     }
 
@@ -631,7 +744,8 @@ impl Patch {
         validate_assignments(&assignments, &params, &macros)?;
         let chain: Vec<BlockSpec> = opt_from_lua(lua, root.get("chain")?)?;
         let meters = chain::validate(&chain, &params)?;
-        Ok(Patch { name, author, dir, params, macros, modulations, modulators, assignments, chain, meters, theme, has_surface })
+        let snapshots: Vec<FactorySnapshot> = opt_from_lua(lua, root.get("snapshots")?)?;
+        Ok(Patch { name, author, dir, params, macros, modulations, modulators, assignments, chain, meters, theme, has_surface, snapshots })
     }
 
     pub fn macro_index(&self, id: &str) -> Option<usize> {
@@ -649,6 +763,11 @@ impl Patch {
             Some(("param", id)) => Source::Param(self.param_index(id).ok_or_else(unknown)?),
             Some(("meter", "in")) => Source::MeterIn,
             Some(("meter", "out")) => Source::MeterOut,
+            Some(("meter", id)) if id.starts_with("band.") || id.starts_with("hit.") => {
+                let (kind, band) = id.split_once('.').unwrap();
+                let i = BANDS.iter().position(|b| *b == band).ok_or_else(unknown)?;
+                if kind == "band" { Source::Band(i) } else { Source::Hit(i) }
+            }
             Some(("meter", id)) => Source::Block(self.meters.iter().position(|m| m == id).ok_or_else(unknown)?),
             _ => return Err(unknown()),
         })
@@ -760,6 +879,84 @@ impl Patch {
         let spec = &self.params[i];
         let base = spec.normalize(spec.default_plain());
         spec.display_plain(spec.plain((base + m.settings.delta(v)).clamp(0.0, 1.0)))
+    }
+
+    /// Is param `i` a timed knob whose block follows the tempo now (its `synced` switch on)?
+    pub fn is_synced(&self, i: usize, values: &Values) -> bool {
+        self.params.get(i).and_then(|p| p.timed.as_ref()).and_then(|t| self.param_index(&t.synced)).is_some_and(|s| values.base(s) > 0.5)
+    }
+
+    /// Param `i` at a normalized value as text: a note length for a synced timed knob.
+    pub fn param_text(&self, i: usize, normalized: f32, values: &Values) -> String {
+        let spec = &self.params[i];
+        if self.is_synced(i, values) {
+            return notes::NOTES[spec.note_at(normalized)].0.to_string();
+        }
+        spec.display(normalized)
+    }
+
+    /// [`macro_text`](Self::macro_text), but a synced timed target shows its note.
+    pub fn macro_text_in(&self, slot: usize, v: f32, values: &Values) -> String {
+        if let Some([t]) = self.macros.get(slot).map(|m| m.targets.as_slice())
+            && let Some((i, m)) = self.target_modulation(slot, &t.param)
+            && self.is_synced(i, values)
+        {
+            let spec = &self.params[i];
+            let base = spec.normalize(spec.default_plain());
+            return self.param_text(i, (base + m.settings.delta(v)).clamp(0.0, 1.0), values);
+        }
+        self.macro_text(slot, v)
+    }
+
+    /// A control's options when it is a choice: a choice or switch param, or a macro whose first
+    /// target is one (it offers the options its range reaches, in the order it reaches them).
+    /// `None` for a knob. Like [`macro_text`](Self::macro_text), a macro's options are read
+    /// against the param's default base.
+    pub fn choice_view(&self, source: &Source, values: &Values) -> Option<ChoiceView> {
+        match *source {
+            Source::Param(i) => {
+                let spec = self.params.get(i)?;
+                let current = spec.option(spec.plain(values.base(i)))?;
+                Some(ChoiceView {
+                    options: spec.options.clone(),
+                    current,
+                    values: (0..spec.options.len()).map(|k| spec.option_norm(k)).collect(),
+                })
+            }
+            Source::Macro(slot) => {
+                let t = self.macros.get(slot)?.targets.first()?;
+                let (i, m) = self.target_modulation(slot, &t.param)?;
+                let spec = &self.params[i];
+                spec.option(0.0)?;
+                let base = spec.normalize(spec.default_plain());
+                let option_at = |v: f32| spec.option(spec.plain((base + m.settings.delta(v)).clamp(0.0, 1.0))).unwrap_or(0);
+                // Walk the macro's travel: each option it reaches, and the middle of where it
+                // holds it (the ends exactly at 0 and 1).
+                const STEPS: usize = 1024;
+                let mut runs: Vec<(usize, f32, f32)> = Vec::new();
+                for s in 0..=STEPS {
+                    let v = s as f32 / STEPS as f32;
+                    let k = option_at(v);
+                    match runs.last_mut() {
+                        Some((last, _, end)) if *last == k => *end = v,
+                        _ => runs.push((k, v, v)),
+                    }
+                }
+                let n = runs.len();
+                let at = |r: usize| match r {
+                    0 => 0.0,
+                    r if r == n - 1 => 1.0,
+                    r => (runs[r].1 + runs[r].2) / 2.0,
+                };
+                let now = option_at(values.macros[slot]);
+                Some(ChoiceView {
+                    options: runs.iter().map(|r| spec.options[r.0].clone()).collect(),
+                    current: runs.iter().position(|r| r.0 == now).unwrap_or(0),
+                    values: (0..n).map(at).collect(),
+                })
+            }
+            _ => None,
+        }
     }
 
     /// Typed text → normalized macro value, the inverse of [`macro_text`](Self::macro_text):
@@ -1062,6 +1259,9 @@ mod tests {
         assert_eq!(slope.parse_plain("40"), Some(36.0));
         assert_eq!(p.meters, vec!["c1", "r", "t"]);
         assert_eq!(p.resolve_source("meter.r").unwrap(), Source::Block(1));
+        assert_eq!(p.resolve_source("meter.band.low").unwrap(), Source::Band(0));
+        assert_eq!(p.resolve_source("meter.hit.high_mid").unwrap(), Source::Hit(2));
+        assert!(p.resolve_source("meter.band.sub").is_err());
         assert_eq!(p.resolve_source("param.d.amount").unwrap(), Source::Param(i("d.amount")));
         assert_eq!(p.chain.len(), 5);
         assert_eq!(p.theme.color("accent"), Some("#ff0000"));
@@ -1349,6 +1549,134 @@ mod tests {
         assert_eq!(p.meters, ["m"]);
     }
 
+    /// Values at the patch's defaults (bases = params), with these macros.
+    fn defaults(p: &Patch, macros: [f32; MACRO_SLOTS]) -> Values {
+        let mut v = Values { macros, ..Default::default() };
+        v.params = p.default_param_values().iter().zip(&p.params).map(|(x, s)| s.normalize(*x)).collect();
+        v.bases = v.params.clone();
+        v
+    }
+
+    #[test]
+    fn timed_knobs_like_serum() {
+        let p = load(
+            "local d = Blocks.Delay.new('d', { sync = '1/4' })
+             local c = Blocks.Chorus.new('c', { sync = '1/8' })
+             local r = Blocks.Reverb.new('r', { freeze = true })
+             local m = Macro.new('t', 'Time'):drives(d.params.time, { from = '1/16', to = '1/2' })
+             return Patch.new('T', { chain = Chain.new { d, c, r }, macros = { m } })",
+        )
+        .unwrap();
+        let i = |id: &str| p.param_index(id).unwrap();
+        let values = defaults(&p, [0.0; MACRO_SLOTS]);
+        // one knob: the time, read as notes while synced; the switch is fixed
+        let (time, synced) = (&p.params[i("d.time")], &p.params[i("d.synced")]);
+        assert!(time.timed.as_ref().is_some_and(|t| !t.rate && t.synced == "d.synced"));
+        assert!(synced.fixed && synced.control() == Control::Toggle && synced.default_plain() == 1.0);
+        assert!(p.param_index("d.note").is_none(), "no separate note");
+        assert!(p.is_synced(i("d.time"), &values));
+        // the Time macro at its default puts the knob on the sync note (its range starts at 1/16)
+        let mut out = Vec::new();
+        let mut at_default = [0.0; MACRO_SLOTS];
+        at_default[0] = p.macro_default(0);
+        p.compute_params(&at_default, &p.default_param_values(), &mut out);
+        assert_eq!(p.param_text(i("d.time"), out[i("d.time")], &values), "1/4");
+        // a time knob: short notes left, long right; a rate knob: slow left
+        assert_eq!(notes::NOTES[time.note_at(0.0)].0, "1/64");
+        assert_eq!(notes::NOTES[time.note_at(1.0)].0, "4 bars");
+        let rate = &p.params[i("c.rate")];
+        assert_eq!((notes::NOTES[rate.note_at(0.0)].0, notes::NOTES[rate.note_at(1.0)].0), ("4 bars", "1/64"));
+        assert_eq!(p.param_text(i("c.rate"), values.params[i("c.rate")], &values), "1/8");
+        // every note round-trips through its knob position
+        for k in 0..notes::NOTES.len() {
+            assert_eq!(time.note_at(time.note_norm(k)), k);
+        }
+        // the macro's range in notes: 1/16 at the left end, 1/2 at the right
+        for (m, want) in [(0.0, "1/16"), (1.0, "1/2")] {
+            p.compute_params(&[m; MACRO_SLOTS], &p.default_param_values(), &mut out);
+            assert_eq!(p.param_text(i("d.time"), out[i("d.time")], &values), want);
+        }
+        // in ms the same knob is a time again
+        let mut ms = values.clone();
+        ms.bases[i("d.synced")] = 0.0;
+        assert!(p.param_text(i("d.time"), values.params[i("d.time")], &ms).ends_with("ms"));
+        // the switch can't be driven, the sync and the time can't both be given
+        let e = load("local d = Blocks.Delay.new('d', {}) return Patch.new('T', { chain = Chain.new { d }, macros = { Macro.new('s', 'S'):drives(d.params.synced) } })").err().unwrap().to_string();
+        assert!(e.contains("can't be driven"), "{e}");
+        let e = load("local d = Blocks.Delay.new('d', {}) return Patch.new('T', { chain = Chain.new { d }, modulators = { { id = 'lfo1' } }, assignments = { { source = 'lfo1', destination = d.params.synced } } })").err().unwrap().to_string();
+        assert!(e.contains("nothing may modulate"), "{e}");
+        let e = load("return Patch.new('T', { chain = Chain.new { Blocks.Delay.new('d', { sync = '1/8', time = 300 }) } })").err().unwrap().to_string();
+        assert!(e.contains("either sync or time"), "{e}");
+        let e = load("local d = Blocks.Delay.new('d', {}) return Patch.new('T', { chain = Chain.new { d }, macros = { Macro.new('t', 'T'):drives(d.params.time, { from = '1/3' }) } })").err().unwrap().to_string();
+        assert!(e.contains("one of") && e.contains("1/16T"), "{e}");
+        // freeze is a switch a macro may drive
+        let freeze = &p.params[i("r.freeze")];
+        assert_eq!((freeze.control(), freeze.default_plain(), freeze.fixed), (Control::Toggle, 1.0, false));
+        assert_eq!(freeze.parse_plain("off"), Some(0.0));
+    }
+
+    #[test]
+    fn a_macro_on_a_switch_offers_its_options() {
+        let p = load(
+            "local r = Blocks.Reverb.new('r', {})
+             local f = Macro.new('f', 'Freeze'):drives(r.params.freeze)
+             local m = Macro.new('m', 'Mix'):drives(r.params.mix)
+             return Patch.new('T', { chain = Chain.new { r }, macros = { f, m } })",
+        )
+        .unwrap();
+        let mut values = defaults(&p, [0.0; MACRO_SLOTS]);
+        let f = p.choice_view(&Source::Macro(0), &values).unwrap();
+        assert_eq!((f.options.as_slice(), f.current), (&["Off".to_string(), "On".to_string()][..], 0));
+        values.macros[0] = f.values[1];
+        assert_eq!(p.choice_view(&Source::Macro(0), &values).unwrap().current, 1);
+        assert!(p.choice_view(&Source::Macro(1), &values).is_none(), "a knob macro");
+        let i = p.param_index("r.freeze").unwrap();
+        assert_eq!(p.choice_view(&Source::Param(i), &values).unwrap().options.len(), 2);
+    }
+
+    #[test]
+    fn factory_snapshots() {
+        let p = load(
+            "local d = Blocks.Delay.new('d', {})
+             local r = Blocks.Reverb.new('r', {})
+             local mix = Macro.new('mix', 'Mix'):drives(d.params.mix)
+             return Patch.new('T', { chain = Chain.new { d, r }, macros = { mix }, snapshots = {
+               { name = 'Wet', macros = { mix = 0.8 }, params = { [d.params.feedback] = 60, [r.params.freeze] = true } },
+               { name = 'Synced', macros = { [mix] = 0.2 }, params = { [d.params.synced] = true, [d.params.time] = '1/8' } },
+             } })",
+        )
+        .unwrap();
+        assert_eq!(p.snapshots.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Wet", "Synced"]);
+        assert_eq!(p.snapshots[0].macros["mix"], 0.8);
+        assert_eq!((p.snapshots[0].params["d.feedback"], p.snapshots[0].params["r.freeze"]), (60.0, 1.0));
+        let time = &p.params[p.param_index("d.time").unwrap()];
+        assert_eq!(notes::NOTES[time.note_at(time.normalize(p.snapshots[1].params["d.time"]))].0, "1/8");
+        for (bad, msg) in [
+            ("{ name = 'Init' }", "not 'Init'"),
+            ("{ name = 'A' }, { name = 'A' }", "twice"),
+            ("{ name = 'A', macros = { nope = 0.5 } }", "not one of the patch's macros"),
+            ("{ name = 'A', macros = { mix = 2 } }", "0..1"),
+            ("{ name = 'A', params = { ['d.feedback'] = 50 } }", "keyed by the Param"),
+            ("{ name = 'A', params = { [d.params.feedback] = 500 } }", "not a value it takes"),
+        ] {
+            let src = format!("local d = Blocks.Delay.new('d', {{}}) local mix = Macro.new('mix', 'Mix'):drives(d.params.mix)
+                return Patch.new('T', {{ chain = Chain.new {{ d }}, macros = {{ mix }}, snapshots = {{ {bad} }} }})");
+            let e = load(&src).err().unwrap().to_string();
+            assert!(e.contains(msg), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_prelude_and_rust_have_the_same_notes() {
+        // every note name the prelude knows lands on the same note in Rust
+        for (k, (name, _)) in notes::NOTES.iter().enumerate() {
+            let p = load(&format!("return Patch.new('T', {{ chain = Chain.new {{ Blocks.Delay.new('d', {{ sync = '{}' }}) }} }})", name.replace("T", "t").replace(" bars", "").replace(" bar", ""))).ok();
+            let Some(p) = p else { continue }; // "4 bars" etc. aren't sync strings
+            let t = &p.params[p.param_index("d.time").unwrap()];
+            assert_eq!(t.note_at(t.normalize(t.default_plain())), k, "{name}");
+        }
+    }
+
     #[test]
     fn notes_sync_and_curves_become_plain_data() {
         let p = load(
@@ -1365,10 +1693,13 @@ mod tests {
         let K::Resonator { notes, .. } = &p.chain[0].kind else { panic!() };
         let expect = [440.0, 138.59, 110.0, 58.27];
         assert!(notes.iter().zip(expect).all(|(a, b)| (a - b).abs() < 0.01), "{notes:?}");
-        let K::Delay { sync, .. } = &p.chain[1].kind else { panic!() };
-        assert_eq!(*sync, Some(0.75));
-        let K::Chorus { sync, .. } = &p.chain[2].kind else { panic!() };
-        assert!((sync.unwrap() - 2.0 / 3.0).abs() < 1e-6);
+        // `sync`: the switch on, the knob at that note
+        let values = defaults(&p, [0.0; MACRO_SLOTS]);
+        let K::Delay { time, synced, .. } = &p.chain[1].kind else { panic!() };
+        assert_eq!(p.params[synced.0].default_plain(), 1.0);
+        assert_eq!(p.param_text(time.0, values.params[time.0], &values), "1/8.");
+        let K::Chorus { rate, .. } = &p.chain[2].kind else { panic!() };
+        assert_eq!(p.param_text(rate.0, values.params[rate.0], &values), "1/4T");
         let K::Waveshaper { curve, .. } = &p.chain[3].kind else { panic!() };
         assert_eq!(curve.len(), 1025);
         assert!((curve[0] - 1.0).abs() < 1e-6 && curve[512].abs() < 1e-6);

@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn patch_fonts_get_a_private_family_name() {
-        let src = include_bytes!("../../../../patches/neon-saturator/fonts/Orbitron-ExtraBold.ttf");
+        let src = include_bytes!("../../../../test-patches/neon-saturator/fonts/Orbitron-ExtraBold.ttf");
         let out = private_family(src, "SFX 1234abcd Orbitron").unwrap();
         let face = ttf_parser::Face::parse(&out, 0).unwrap();
         let families: Vec<String> = face

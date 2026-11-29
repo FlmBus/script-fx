@@ -29,6 +29,8 @@ pub struct PatchInfo {
     pub brand: Brand,
     /// The patch's saved snapshots (sorted; Init isn't listed).
     pub snapshots: Vec<String>,
+    /// The snapshots the patch ships (its order), listed after Init, before the saved ones.
+    pub factory: Vec<String>,
 }
 
 pub struct Loaded {
@@ -356,9 +358,38 @@ impl Session {
         self.library.iter().find(|p| p.folder == cur.folder).map_or(&[], |p| &p.snapshots[..])
     }
 
-    /// Init, then the saved ones: what ‹ › step through.
+    /// The loaded patch's own snapshots (it ships them; read-only).
+    pub fn factory_names(&self) -> Vec<String> {
+        self.current.as_ref().map_or_else(Vec::new, |c| c.patch.snapshots.iter().map(|s| s.name.clone()).collect())
+    }
+
+    /// Is `name` one of the loaded patch's own snapshots?
+    pub fn is_factory(&self, name: &str) -> bool {
+        self.current.as_ref().is_some_and(|c| c.patch.snapshots.iter().any(|s| s.name == name))
+    }
+
+    /// Init, the patch's own, then the saved ones: what ‹ › step through.
     pub fn snapshot_cycle(&self) -> Vec<String> {
-        std::iter::once(snapshots::INIT.to_string()).chain(self.snapshot_names().iter().cloned()).collect()
+        std::iter::once(snapshots::INIT.to_string()).chain(self.factory_names()).chain(self.snapshot_names().iter().cloned()).collect()
+    }
+
+    /// A snapshot of the loaded patch by name: the patch's own, else a saved file.
+    fn read_snapshot(&self, folder: &str, name: &str) -> std::io::Result<Snapshot> {
+        if let Some(cur) = self.current.as_ref().filter(|c| c.folder == folder)
+            && let Some(f) = cur.patch.snapshots.iter().find(|s| s.name == name)
+        {
+            return Ok(Snapshot::factory(folder, f));
+        }
+        snapshots::read(&self.snap_root, folder, name)
+    }
+
+    /// A name a saved snapshot may take: valid, and not one the patch ships.
+    fn check_user_name(&self, name: &str) -> Result<String, String> {
+        let name = snapshots::check_name(name)?;
+        if self.is_factory(&name) {
+            return Err(format!("“{name}” is one of the patch's own snapshots"));
+        }
+        Ok(name)
     }
 
     /// Recalls a snapshot of the loaded patch (Init: its defaults). Replaces the current sound.
@@ -368,7 +399,7 @@ impl Session {
             self.load(ctx, params, shared, &folder, true);
             return Ok(());
         }
-        let snap = snapshots::read(&self.snap_root, &folder, name).map_err(|e| format!("Couldn't read “{name}”: {e}"))?;
+        let snap = self.read_snapshot(&folder, name).map_err(|e| format!("Couldn't read “{name}”: {e}"))?;
         snap.store(params);
         *params.snapshot.write().unwrap() = name.to_string();
         self.load(ctx, params, shared, &folder, false);
@@ -391,7 +422,7 @@ impl Session {
     /// Saves the current sound as `name` (`overwrite`: replacing a snapshot of that name is
     /// intended) and selects it. Returns the stored name.
     pub fn save_snapshot(&mut self, params: &FxParams, name: &str, overwrite: bool) -> Result<String, String> {
-        let name = snapshots::check_name(name)?;
+        let name = self.check_user_name(name)?;
         let Some(cur) = &self.current else { return Err("no patch loaded".into()) };
         if !overwrite && snapshots::exists(&self.snap_root, &cur.folder, &name) {
             return Err("a snapshot with that name exists".into());
@@ -406,7 +437,10 @@ impl Session {
 
     /// Renames a saved snapshot (the selection follows). Returns the new name.
     pub fn rename_snapshot(&mut self, params: &FxParams, from: &str, to: &str) -> Result<String, String> {
-        let to = snapshots::check_name(to)?;
+        if self.is_factory(from) {
+            return Err("the patch's own snapshots can't be renamed".into());
+        }
+        let to = self.check_user_name(to)?;
         let Some(cur) = &self.current else { return Err("no patch loaded".into()) };
         snapshots::rename(&self.snap_root, &cur.folder, from, &to).map_err(|e| format!("Couldn't rename: {e}"))?;
         let mut selected = params.snapshot.write().unwrap();
@@ -421,6 +455,9 @@ impl Session {
     /// Deletes a saved snapshot. If it was selected, the sound stays and counts as a change to
     /// Init.
     pub fn delete_snapshot(&mut self, params: &FxParams, name: &str) -> Result<(), String> {
+        if self.is_factory(name) {
+            return Err("the patch's own snapshots can't be deleted".into());
+        }
         let Some(cur) = &self.current else { return Err("no patch loaded".into()) };
         snapshots::delete(&self.snap_root, &cur.folder, name).map_err(|e| format!("Couldn't delete: {e}"))?;
         if *params.snapshot.read().unwrap() == name {
@@ -440,7 +477,9 @@ impl Session {
             return Err(format!("That snapshot is for the patch “{}”, not this one.", snap.patch));
         }
         let base = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported");
-        let name = snapshots::free_name(&self.snap_root, &cur.folder, base);
+        // not the name of one the patch ships
+        let base = if self.is_factory(base) { format!("{base} (imported)") } else { base.to_string() };
+        let name = snapshots::free_name(&self.snap_root, &cur.folder, &base);
         let snap = Snapshot { patch: cur.folder.clone(), ..snap };
         snapshots::write(&self.snap_root, &cur.folder, &name, &snap).map_err(|e| format!("Couldn't import: {e}"))?;
         self.rescan_snapshots();
@@ -467,7 +506,7 @@ impl Session {
         let stored = if name.is_empty() {
             Snapshot::default()
         } else {
-            match snapshots::read(&self.snap_root, &cur.folder, &name) {
+            match self.read_snapshot(&cur.folder, &name) {
                 Ok(s) => s,
                 Err(e) => {
                     nice_log!("snapshot '{name}' of '{}': {e}; back to Init", cur.folder);
@@ -524,6 +563,10 @@ impl Session {
         let level = |g: f32| ((util::gain_to_db(g) + 60.0) / 60.0).clamp(0.0, 1.0);
         self.values.meter_in = level(shared.meter_in.load(std::sync::atomic::Ordering::Relaxed));
         self.values.meter_out = level(shared.meter_out.load(std::sync::atomic::Ordering::Relaxed));
+        for i in 0..4 {
+            self.values.bands[i] = level(shared.band_levels[i].load(std::sync::atomic::Ordering::Relaxed));
+            self.values.hits[i] = shared.band_hits[i].load(std::sync::atomic::Ordering::Relaxed);
+        }
         shared.block_meters(&mut self.values.blocks);
         self.values.tempo = shared.tempo.load(std::sync::atomic::Ordering::Relaxed);
         // Low quality (or `SCRIPTFX_DIAG_STILL`) freezes the clock: animated components stop
@@ -617,6 +660,7 @@ fn scan_library(new_fonts: &mut Vec<Vec<u8>>, snap_root: &Path) -> Vec<PatchInfo
                     folder,
                     broken: false,
                     snapshots,
+                    factory: p.snapshots.iter().map(|s| s.name.clone()).collect(),
                 }
                 }
                 Err(_) => PatchInfo {
@@ -628,6 +672,7 @@ fn scan_library(new_fonts: &mut Vec<Vec<u8>>, snap_root: &Path) -> Vec<PatchInfo
                     ink: None,
                     brand: Brand { font: None, title: None, logo: None },
                     snapshots,
+                    factory: Vec::new(),
                 },
             })
         })

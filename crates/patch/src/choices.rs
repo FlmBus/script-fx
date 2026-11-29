@@ -253,7 +253,7 @@ mod tests {
     /// can be set and reads back as set.
     #[test]
     fn every_listed_choice_reads_and_sets_every_option() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/kitchen-sink");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/kitchen-sink");
         let mut p = Patch::load(&dir).unwrap();
         let mut ids = Vec::new();
         crate::chain::walk(&p.chain, &mut |b| ids.push(b.id.clone()));

@@ -131,7 +131,7 @@ impl Library {
             };
             let mut rows = column![row_of(INIT, if p.broken { "doesn't load (open it to see why)" } else { INIT })];
             if !p.broken {
-                for name in &p.snapshots {
+                for name in p.factory.iter().chain(&p.snapshots) {
                     rows = rows.push(row_of(name, name));
                 }
             }

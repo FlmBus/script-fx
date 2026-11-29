@@ -1,0 +1,230 @@
+# The standard library: the factory patches
+
+_Decided 2026-11-29 (Flemming). The factory patches are the **standard library**: real tools you
+would leave on a track, which also show what ScriptFX can do. Ten patches at most, plus the
+Visualizer. Ideas were picked by the job they do, not by what the engine could already build: what
+is missing is listed per patch and becomes the roadmap (see "What it needs" at the end)._
+
+## The set
+
+| Patch | The job | What it shows |
+|---|---|---|
+| **Air** | sparkle for dull vocals, overheads, acoustic guitar: new harmonics in the highs only, plus an air shelf | parallel processing on one band |
+| **Bleed Gate** | a drum-mic gate that opens for its own drum, not for the hi-hat or the kick next to it | the detector chain: the gate listens to a filtered copy |
+| **Vocal Chain** | clean-up, de-ess, level, compress, tone, warmth on a lead or backing vocal | macros named for the result, each moving many knobs; styles as snapshots |
+| **Bus Glue** | the gentle set-and-forget mix-bus chain | a patch that is right at its defaults |
+| **Master** | finish a track to a loudness target | the analysis loop: Listen → the AI tunes it; a surface with loudness over time |
+| **Throw Delay** | synced echoes that get darker and dirtier, ducked while the singer sings; a Throw macro to automate | processing inside the echo loop; ducking by the Follow modulator |
+| **Room / Plate / Spring** | one reverb patch, three characters; for sends and inserts | the same patch, very different spaces (snapshots); synced pre-delay |
+| **Tape Machine** | tape colour for drums, buses, anything: head bump, wow/flutter, hiss, compression | Tape Glow grown up; reels and VU meters on its surface |
+| **Tamer** | calms harsh resonances in vocals, cymbals, guitars | a loop in the code makes eight dynamic EQ bands, each listening to its own range |
+| **In Key** | resonators tuned to the song's key: drums and noise become tonal | music theory in code ("D minor" → notes); the AI sets the key from a Listen |
+| **Visualizer** | no blocks, no params: a good-looking display of the audio, several styles picked by a macro | a patch that is only a surface; later the face of passive mode |
+
+**Leaving the factory set:** Clean Gain, Bass Helper, Neon Saturator, Junkyard Amp and Kitchen Sink
+move to `test-patches/` (they stay useful as tests and UI fixtures; the installer already removes
+unedited copies from users' folders once a factory patch leaves the bundle). Tape Glow becomes Tape
+Machine.
+
+## Rules every patch follows
+
+- **Named for the job**, macros named for the result (Presence, Punch, Glue — never "threshold").
+- **Right at its defaults**; blend macros (Mix, Space, Crunch) do nothing at zero.
+- **Level-matched**: turning a macro up must not just make it louder.
+- **Variations are snapshots** (shipped with the patch), not near-identical patches.
+- **Space patches work on a send** (100 % wet) and on the track; patches you would record through
+  (Vocal Chain, Bleed Gate) have a low-latency setting.
+- **Code reads like a recipe**: a header with the signal flow and *why*, one main idea per patch.
+  The standard library is also the AI's cookbook: asked for "a ducking delay", it starts from
+  Throw Delay.
+- **Every promise is a test** (below, per patch): measured on test signals in `cargo test`.
+- **Own surface only where it shows something** (Master, Tape Machine, Visualizer, maybe Tamer);
+  the others use the default surface.
+
+## Per patch
+
+Chains are sketches; values are starting points to tune by ear.
+
+### Air
+**Built 2026-11-29** (`patches/air`): as planned; the exciter is a crossfade (Sparkle) from dry to dry + harmonics, so at zero it is exactly the input (tested to −60 dB). Snapshots wait for factory snapshots.
+- Chain: `Parallel { dry, HighPass(6–10 kHz, 24) → Drive → LowPass(18 kHz) }` (the "exciter"
+  branch) → `HighShelf` (air) → `DeEsser` on the added top → `Gain`.
+- Macros: **Air** (shelf gain), **Sparkle** (exciter amount + mix), **Focus** (exciter corner
+  frequency), **Smooth** (de-esser on what was added), Output.
+- Snapshots: Vocal, Overheads, Acoustic, Mix bus.
+- Test: at 0 sparkle and 0 air, the output equals the input; below 2 kHz nothing changes.
+- Needs: nothing new.
+
+### Bleed Gate
+**Built 2026-11-29** (`patches/bleed-gate`): Tune moves both key filters together (a band two octaves wide); a separate Width was dropped (two macros can't drive the same knob). Tested: a −20 dB 200 Hz hit passes, a −10 dB 9 kHz hat is held 20+ dB down.
+- Chain: `Gate` with `detector_chain = { HighPass, LowPass }` around the drum's band, lookahead,
+  hold, range → `Gain`.
+- Macros: **Tune** (the key band's centre), **Width** of the key band, **Threshold**,
+  **Tightness** (hold + release), **Range** (how far it closes; less = more natural).
+- Snapshots: Snare, Toms, Kick in, Room mic (gentle expander).
+- Test: a hi-hat burst at −10 dB doesn't open a snare-tuned gate; a 200 Hz hit at −20 dB does.
+- Needs: nothing new. Nice to have: a surface showing open/closed over time with the key.
+
+### Vocal Chain
+**Built 2026-11-29** (`patches/vocal-chain`): Clean-up, De-ess, Even, Body, Presence, Air, Warmth, Output; Mud is a fixed dynamic EQ. No lookahead anywhere (record-through latency: the warmth drive's 0.7 ms oversampling). Tested: a 20 dB level swing comes out under 14 dB; De-ess takes ~4 dB off a loud sustained "s" at its gentle default and leaves 1 kHz alone.
+- Chain: `HighPass` → `DynamicEq` (mud, ~300 Hz) → `DeEsser` → `OptoCompressor` (leveling) →
+  `FETCompressor` (peaks) → `PeakEq` (presence) → `HighShelf` (air) → `Tape`/`Drive` (warmth,
+  parallel) → `Gain`. No reverb or delay: those live on sends (Throw Delay, Room / Plate / Spring).
+- Macros: **Presence**, **Air**, **Even** (both compressors harder), **De-ess**, **Body** (low-mid
+  shelf/mud), **Warmth**, **Clean-up** (high-pass), Output.
+- Snapshots: Pop lead, Rap, Ballad, Backing stack, Podcast / voice-over, Tracking (no lookahead).
+- Test: a vocal-like signal with a 20 dB level swing comes out within ~6 dB; sibilant bursts at
+  7 kHz are reduced.
+- Needs: factory snapshots.
+
+### Bus Glue
+**Built 2026-11-29** (`patches/bus-glue`): as planned. Tested: ±3 dB on noise at its defaults; a 40 Hz tone is squeezed 3+ dB less than 1 kHz (detector high-pass); a one-sided 50 Hz tone ends up mono.
+- Chain: `Compressor` (2:1, slow attack, auto release, `detector_chain = HighPass 90 Hz`) →
+  tilt EQ (`LowShelf` + `HighShelf` in opposite directions) → `Drive` (gentle) → `MidSide` (side
+  high-passed: mono lows; side gain = width) → `Clipper` (soft) → `Gain`.
+- Macros: **Glue**, **Tilt**, **Warmth**, **Width**, **Clip**, Output.
+- Snapshots: Gentle, Punchy, Loud.
+- Test: at defaults, ≤ 2 dB gain reduction on pink noise at −14 LUFS; the kick band doesn't
+  pump it (detector).
+- Needs: factory snapshots; auto-gain would serve the level-matching rule.
+
+### Master
+- Chain: linear-phase tilt EQ → 3-band `BandSplit` with a compressor per band → `MidSide` (side
+  high-pass, width) → `Clipper` → true-peak `Limiter` → loudness meter.
+- Macros: **Loudness** (target LUFS: drives the input gain into clipper and limiter), **Tone**,
+  **Punch** (band attacks), **Glue** (band thresholds), **Width**, **Ceiling**.
+- Snapshots: Streaming (−14 LUFS, −1 dBTP), Loud (−9), Club (−7), Podcast (−16), Gentle.
+- Surface: short-term loudness over time against the target, true peak, gain reduction.
+- Test: each snapshot lands within ±1 LU of its target on test material; true peak never above
+  the ceiling.
+- Needs: **live loudness (LUFS) and true-peak meter blocks, true-peak limiting, auto-gain**; the
+  AI's `get_analysis` / `request_listen` tools to close the loop.
+
+### Throw Delay
+**Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Time (a macro on the echo's time knob, its range in notes from 1/16 to 1/2: synced, it steps through them; added once block times could sync, the first thing the standard library pulled in). Differences: Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
+- Chain: `Parallel { dry, Delay(sync, pingpong, feedback_chain = HighPass → LowPass → Tape) }`;
+  the **Follow** modulator pulls the wet level down while the input is loud (ducking).
+- Macros: **Throw** (wet level, meant to be automated on the last word), **Time** (note value),
+  **Repeats** (feedback), **Dirt** (tape drive in the loop), **Dark** (loop low-pass), **Duck**
+  (Follow amount), **Width**.
+- Snapshots: Quarter throw, Dotted eighth, Slapback, Dub (long, dark, dirty).
+- Works on a send: a "wet only" setting (dry branch at −∞).
+- Test: echoes at the synced time; each repeat darker than the last; wet drops ≥ 6 dB while the
+  dry is loud.
+- Needs: `ms | sync` choice on block times (the knob), possibly a note-value choice for Time.
+
+### Room / Plate / Spring
+- Chain: `HighPass` + `LowPass` before the reverb (EQ on what goes in) → reverb → `Width` → mix,
+  Follow ducking optional.
+- Macros: **Size**, **Decay**, **Pre-delay** (note values or ms), **Tone**, **Duck**, **Mix**.
+- Snapshots: Small room, Drum room, Vocal plate, Bright plate, Spring (guitar amp), Spring (dub).
+- Test: decay time within 15 % of the knob; the spring has its typical dispersive "boing" (chirp
+  in the impulse response).
+- Needs: **reverb algorithms** (plate: dense, fast build-up; spring: dispersive all-pass chain
+  with its chirp) — today there is one FDN reverb. Later: convolution for measured rooms.
+
+### Tape Machine
+- Chain: `Tape` (drive, wow, flutter) → head bump (`PeakEq`, frequency by speed) → HF roll-off by
+  speed → gentle compression → hiss (noise, follows the level a little) → `Gain`.
+- Macros: **Drive**, **Speed** (7.5 / 15 / 30 ips: bump and roll-off move together), **Wow &
+  Flutter**, **Hiss**, **Age** (all of it a bit worse at once), Mix, Output.
+- Snapshots: 15 ips clean, 7.5 ips warm, 30 ips mastering, Old cassette.
+- Surface: Tape Glow's reels and VU meters, extended.
+- Test: head bump peak within 1 dB of the speed's target; hiss at 0 is silent.
+- Needs: **Noise** block; a choice-type macro for Speed would be nicer than a knob.
+
+### Tamer
+**Built 2026-11-29** (`patches/tamer`): eight dynamic EQ cuts from a loop; Depth, Sensitivity, Focus (slides all eight, two octaves down to one up), Sharpness, Speed, Output. Spread was dropped (Focus and Spread would both drive the frequencies). Each band's own detector already hears only its band, so no detector chains. It reacts to *loud* resonances (an absolute threshold), not to resonances relative to their neighbours as soothe does: that needs a new block. Tested: a −6 dB resonance cut 4+ dB, a −45 dB one and a 200 Hz tone untouched.
+- Chain: a loop in the code builds eight `DynamicEq` cuts spread over a range (default 2–8 kHz),
+  each with `detector_chain = PeakEq` on its own band, so each reacts only to its own resonance.
+- Macros: **Depth** (all ranges), **Focus** (where the bands sit), **Spread** (how wide the range
+  is), **Speed** (attack/release), **Sharpness** (Q).
+- Snapshots: Harsh vocal, Cymbals, Guitar fizz, Boxy (300–900 Hz), Mud (150–400 Hz).
+- Surface (maybe): the bands as bars showing their current cut.
+- Test: a resonant peak at 3.5 kHz is cut ≥ 6 dB while a flat signal is barely touched.
+- Needs: nothing new for a first version; the macros moving all bands at once (Focus, Spread)
+  need many targets per macro, which exists.
+
+### In Key
+- Chain: `Parallel { dry, Resonator(notes from key + scale) → LowPass }`, optional `Drive` for
+  more ring.
+- The code turns a key and scale ("D", "minor pentatonic") into the resonator's notes; snapshots
+  hold keys and chords.
+- Macros: **Key** (12 steps), **Scale** (major, minor, pentatonic, fifths, octaves), **Decay**,
+  **Brightness**, **Mix**.
+- Test: a noise burst through "A minor" has spectral peaks at A, C, E (±10 cents).
+- Needs: **resonator notes that change while playing** (today `notes` are fixed when the patch
+  loads; Key and Scale must become params the resonator reads); **key detection** in the
+  analysis, so the AI can set it after a Listen.
+
+### Visualizer
+**First version built 2026-11-29** (`patches/visualizer`): no blocks, no params, no macros; the
+chain is empty (the audio passes untouched, no latency). The surface, back to front:
+- **Clouds**: one soft colour cloud per band (lows warm → highs cool), drifting slowly; size and
+  brightness follow the band's level.
+- **Thump** (the pump): a soft ring bursts out of the middle on every hit in the lows.
+- **Flash**: the surface lights up from the top on every hit in the high mids, fading in 180 ms.
+
+What it took (all usable by any patch surface):
+- **Band levels and hit pulses** (`dsp/src/bands.rs`): the plugin watches its output in four
+  bands (< 150 Hz, 150–1000, 1000–5000, > 5000) on the audio thread, allocation-free: a level per
+  band and a **hit** pulse when a band suddenly gets louder (a fast follower rising 6 dB over a
+  slow one, above −50 dBFS, confirmed 10 ms later only if the band is within 24 dB of the loudest
+  band then — at a kick's first millisecond its attack is all mids). The pulse jumps to 0.5..1
+  and fades over 180 ms, so a hit between two frames is still seen. In Luau: `Meters.LOW`,
+  `LOW_MID`, `HIGH_MID`, `HIGH` and `Meters.LOW_HIT` … as a component `source`. Tested with
+  synthetic kicks, snares, a held note and four on the floor.
+- **Soft components** (`soft = radius`, `ui-components/src/soft.rs`): the component is
+  rasterised small (so its blur radius is 4 px there), blurred with four Kawase passes on the CPU
+  and stretched back up by the GPU (linear filtering smooths it further). Measured
+  (`cargo run --release -p ui-components --example blur_bench`, three moving blobs over the whole
+  surface, 120 frames):
+
+  | blur | ms/frame at 1× / 2× | uploaded per frame |
+  |---|---|---|
+  | `SVG.blur` (Gaussian, full res), r 20 | 3.0 / 11.1 | 917 / 3664 kB |
+  | `soft`, r 20 | 1.3 / 1.3 | 46 kB |
+  | `SVG.blur`, r 60 | 2.9 / 10.8 | 917 / 3664 kB |
+  | `soft`, r 60 | 0.27 / 0.27 | 6 kB |
+
+  The soft cost doesn't grow with the window's scale and shrinks as the radius grows; the upload
+  (what hurt on the Windows and macOS machines) shrinks 20–600×. On the GPU instead (a Kawase
+  pass in `iced_wgpu`) would be cheaper still, but needs a per-layer render target the renderer
+  doesn't have; not needed at these numbers.
+- In the standalone (release, Xvfb + software Vulkan, a drum loop as input): the surface costs
+  ~3.5 ms per frame, the images ~1 MiB/s.
+
+Next for it:
+- **Styles**, picked by a **Style** macro: Spectrum, Scope (waveform), Stereo (vectorscope), the
+  current one as "Bloom". Needs a macro that drives nothing (the surface reads it; today a macro
+  must drive a param) or a choice macro, and for the other styles live data beyond levels: a
+  spectrum, a waveform window, stereo samples (`series` is wired but the shell feeds nothing).
+- **Passive mode** shows it instead of the plain card.
+
+## What it needs (the roadmap the set pulls in)
+
+| Need | For |
+|---|---|
+| **Factory snapshots** (shipped in the patch folder, listed with the user's) | all of them |
+| **Library with groups and a one-line description** (`Patch.new` has no description today) | all of them |
+| Live surface data: spectrum, waveform, stereo (band levels and hits: built 2026-11-29) | Visualizer, Master, Tamer, passive mode |
+| Macros that drive nothing (read by the surface) or choice macros | Visualizer, Tape Machine, In Key |
+| Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
+| Reverb algorithms: plate, spring | Room / Plate / Spring |
+| Noise block | Tape Machine |
+| Resonator notes as params | In Key |
+| Key detection in the analysis; the AI's layer-2 tools | In Key, Master |
+| ~~`ms | sync` on block times~~ built 2026-11-29 (choice/toggle params, timed knob cells) | Throw Delay, Room / Plate / Spring |
+
+## Build order
+
+1. ~~**Factory snapshots**~~ built 2026-11-29; every standard patch has its styles (3–5 each).
+   **Library descriptions/groups**: still open.
+2. ~~Patches that need nothing new~~ **built 2026-11-29**: Air, Bleed Gate, Tamer, Bus Glue,
+   Vocal Chain, Throw Delay, each with its promises tested (`crates/dsp/tests/stdlib.rs`); the old
+   factory patches moved to `test-patches/`. Their snapshots wait for step 1.
+3. **Visualizer**: first version built (band levels + hits, soft components); next its styles
+   (the target-less macro, spectrum / waveform / stereo data).
+4. **Tape Machine** (Noise), **Room / Plate / Spring** (plate + spring algorithms).
+5. **Master** (meters, true peak, auto-gain), **In Key** (resonator params, key detection).
+6. Passive mode shows the Visualizer.

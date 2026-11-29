@@ -80,7 +80,32 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   stays. The chain ↔ modal blur keeps the notch, the sheets and the modal sharp (through the
   stage's scale).
 - **Rates:** LFO and Step have `Hz | sync` (pills on the Rate knob; `sync = "1/8"` in Luau, a note
-  length overriding `rate_hz`). Block rates (`sync` on Chorus, Delay, …) are still patch-only.
+  length overriding `rate_hz`). **Block rates and times too (2026-11-29), like Serum's LFO
+  rate:** the seven tempo blocks (Chorus, Flanger, Phaser, Tremolo, AutoPan, Delay, Stutter) have
+  one time/rate knob and a `synced` switch; synced, the knob's travel is read as note lengths
+  (`patch::notes::NOTES`, `ParamSpec::timed`: slower to the left). Macros, modulators and
+  automation always sit on that knob, in both modes. The switch is `fixed`: no macro, modulator
+  or route may move it (refused in the prelude and by `add_route`), only a click, as Serum's BPM
+  switch. Decided 2026-11-29 (Flemming) after the first version had a separate `note` setting:
+  a macro on the ms value went silent in ♪. `sync = "1/8"` in Luau sets the switch and puts the
+  knob on that note; a macro's range on it may be given in notes (`from = "1/16"`). The block
+  modal shows one **timed** cell with `ms | ♪` (or `Hz | ♪`) pills; captions, displays and
+  macro texts show the note while synced.
+- **Choices and switches as params (2026-11-29):** a block setting can be a **choice** (a stepped
+  param with labels, `ParamSpec::options`) or a **toggle** (Off, On): live, saved, automatable
+  through macros, shown by label; they jump instead of gliding in the DSP. `freeze`, Stutter's
+  `active` and `synced` are toggles. The block modal's cells (`shell/choice.rs`): a **switch**
+  for toggles, **pills** for up to four options, a **select** (value ▾) for more, which opens a
+  **palette** of all options in the controls' column; an **LED** (read-only) on dynamics blocks
+  (Gate: Open; compressors, limiter, de-esser, dynamic EQ: working). Settings fixed at build time
+  (`patch::choices`: phase, lookahead, ping-pong, shapes, stages) use the same cells. **On patch
+  surfaces and the default surface too (2026-11-29):** components take kinds `toggle`,
+  `pills` (the box split along its longer side) and `select` (the shell's palette opens under
+  the component), get `p.options` / `p.choice` / `p.heard`, and a knob given its block's
+  `synced` switch gets `p.synced` (its text is then the note). A macro whose first target is a choice or switch param
+  is that choice (`Patch::choice_view`: the options its range reaches): on the default surface
+  it is a switch, pills or a select in the patch's colours. `test-patches/controls` uses every
+  kind. The dock still shows every macro as a knob.
 - **Blocks (2026-11-21):** one versatile compressor (detector, topology, ratio curve, program,
   link, saturation, lookahead; Compressor/FET/Opto/VariMu are presets), `lookahead` on Gate,
   DeEsser, Transient, `phase = "linear"` on EQs, filters and BandSplit
@@ -129,6 +154,11 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
 
 ## Next steps (prioritised)
 
+-1. **The standard library** (decided 2026-11-29, Flemming): the factory patches become ten real
+   tools that also show what ScriptFX can do (Air, Bleed Gate, Vocal Chain, Bus Glue, Master, Throw
+   Delay, Room / Plate / Spring, Tape Machine, Tamer, In Key) plus a block-less **Visualizer**
+   (later the face of passive mode). Plan, per-patch designs, what each needs and the build order:
+   [`research/stdlib.md`](research/stdlib.md). First: factory snapshots and library descriptions.
 0. **Mod dock, rest** ([`research/shell-layout.md`](research/shell-layout.md) "Open"): the
    knobs show only the focused source's rings and meta knobs (route dots otherwise), collapsing
    the dock (window resize), the drag tag. Then decide on the rest of the shell layout (960×540
@@ -189,7 +219,12 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
      reopening the window repeatedly, an assistant turn with Undo. **Round complete.** Left for
      other hosts: Studio One and Fender Studio (VST3 only), Windows and macOS.
 6. ~~**Snapshots**~~ built 2026-11-25 (see "Snapshots" above). Left: check the native file
-   dialogs on Windows, macOS and in hosts; factory snapshots shipped with patches, if wanted.
+   dialogs on Windows, macOS and in hosts. **Factory snapshots built 2026-11-29:** a patch
+   declares its styles (`snapshots = { { name, macros = { id = 0..1 }, params = { [Param] = v } } }`
+   in `Patch.new`, `patch::FactorySnapshot`); they are listed after Init and before the saved
+   ones (notch ‹ ›, menu, library), recalled like the saved ones, and read-only: no rename or
+   delete, Save on one asks for a new name, a saved or imported snapshot can't take a factory
+   name.
 7. **Multi-track Listen** (the real feature, with the chat; all decided 2026-11-25, Flemming).
    Clicking Listen lets the user **choose which instances to record**, default: only the current
    one. Every selected instance contributes its **input and output** with the **full** analysis
@@ -318,6 +353,11 @@ loads only safe data and shows a generic UI. See the research for the threat mod
 ## Backlog by area
 
 ### Shell / UI
+- **Escape closes the last thing opened** (Flemming, 2026-11-29): a stack of what is open (a
+  select's palette, a menu, the value entry, a sheet, the modulator editor, the block modal), each
+  Escape closes the top one. Today Escape closes the block modal even with a palette open in it.
+- Choice macros stay knobs in the dock (decided 2026-11-29): the host shows them as plain values
+  anyway, and a modulator on a picker wouldn't be intuitive.
 - **Serum-matched design mockup** (Flemming, 2026-11-21: todo). Come up with a design that tightly
   matches Serum's, as a mockup first (like the chain-editor mockup artifact): the drawer's
   modulator panels (LFO shape editor with grid and playhead, envelope/step views), source drag
