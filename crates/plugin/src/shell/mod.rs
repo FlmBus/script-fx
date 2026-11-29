@@ -449,6 +449,14 @@ impl Shell {
                 if self.sheet == Some(Sheet::Chat) && self.chat.take_follow() {
                     self.tasks.push(iced::widget::operation::snap_to_end(chat::Chat::log_id()));
                 }
+                let w = self.ctx.window_size();
+                crate::diag::note_window(
+                    (w.physical.width, w.physical.height),
+                    (w.logical.width, w.logical.height),
+                    w.scale_factor,
+                    self.ctx.user_scale_factor(),
+                    self.settings.ui_scale,
+                );
                 icons::set_scale(self.ctx.window_size().scale_factor as f32);
                 let scale = stage::surface_fit().0 * self.ctx.window_size().scale_factor as f32;
                 // The patch's own UI is kept up to date only while its surface is the one on
