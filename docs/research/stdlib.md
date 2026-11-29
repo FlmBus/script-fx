@@ -46,6 +46,7 @@ Machine.
 Chains are sketches; values are starting points to tune by ear.
 
 ### Air
+**Built 2026-11-29** (`patches/air`): as planned; the exciter is a crossfade (Sparkle) from dry to dry + harmonics, so at zero it is exactly the input (tested to −60 dB). Snapshots wait for factory snapshots.
 - Chain: `Parallel { dry, HighPass(6–10 kHz, 24) → Drive → LowPass(18 kHz) }` (the "exciter"
   branch) → `HighShelf` (air) → `DeEsser` on the added top → `Gain`.
 - Macros: **Air** (shelf gain), **Sparkle** (exciter amount + mix), **Focus** (exciter corner
@@ -55,6 +56,7 @@ Chains are sketches; values are starting points to tune by ear.
 - Needs: nothing new.
 
 ### Bleed Gate
+**Built 2026-11-29** (`patches/bleed-gate`): Tune moves both key filters together (a band two octaves wide); a separate Width was dropped (two macros can't drive the same knob). Tested: a −20 dB 200 Hz hit passes, a −10 dB 9 kHz hat is held 20+ dB down.
 - Chain: `Gate` with `detector_chain = { HighPass, LowPass }` around the drum's band, lookahead,
   hold, range → `Gain`.
 - Macros: **Tune** (the key band's centre), **Width** of the key band, **Threshold**,
@@ -64,6 +66,7 @@ Chains are sketches; values are starting points to tune by ear.
 - Needs: nothing new. Nice to have: a surface showing open/closed over time with the key.
 
 ### Vocal Chain
+**Built 2026-11-29** (`patches/vocal-chain`): Clean-up, De-ess, Even, Body, Presence, Air, Warmth, Output; Mud is a fixed dynamic EQ. No lookahead anywhere (record-through latency: the warmth drive's 0.7 ms oversampling). Tested: a 20 dB level swing comes out under 14 dB; De-ess takes ~4 dB off a loud sustained "s" at its gentle default and leaves 1 kHz alone.
 - Chain: `HighPass` → `DynamicEq` (mud, ~300 Hz) → `DeEsser` → `OptoCompressor` (leveling) →
   `FETCompressor` (peaks) → `PeakEq` (presence) → `HighShelf` (air) → `Tape`/`Drive` (warmth,
   parallel) → `Gain`. No reverb or delay: those live on sends (Throw Delay, Room / Plate / Spring).
@@ -75,6 +78,7 @@ Chains are sketches; values are starting points to tune by ear.
 - Needs: factory snapshots.
 
 ### Bus Glue
+**Built 2026-11-29** (`patches/bus-glue`): as planned. Tested: ±3 dB on noise at its defaults; a 40 Hz tone is squeezed 3+ dB less than 1 kHz (detector high-pass); a one-sided 50 Hz tone ends up mono.
 - Chain: `Compressor` (2:1, slow attack, auto release, `detector_chain = HighPass 90 Hz`) →
   tilt EQ (`LowShelf` + `HighShelf` in opposite directions) → `Drive` (gentle) → `MidSide` (side
   high-passed: mono lows; side gain = width) → `Clipper` (soft) → `Gain`.
@@ -97,6 +101,7 @@ Chains are sketches; values are starting points to tune by ear.
   AI's `get_analysis` / `request_listen` tools to close the loop.
 
 ### Throw Delay
+**Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Differences: the note value is fixed at 1/4 (a Time macro needs `ms | sync` choices on block knobs); Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
 - Chain: `Parallel { dry, Delay(sync, pingpong, feedback_chain = HighPass → LowPass → Tape) }`;
   the **Follow** modulator pulls the wet level down while the input is loud (ducking).
 - Macros: **Throw** (wet level, meant to be automated on the last word), **Time** (note value),
@@ -129,6 +134,7 @@ Chains are sketches; values are starting points to tune by ear.
 - Needs: **Noise** block; a choice-type macro for Speed would be nicer than a knob.
 
 ### Tamer
+**Built 2026-11-29** (`patches/tamer`): eight dynamic EQ cuts from a loop; Depth, Sensitivity, Focus (slides all eight, two octaves down to one up), Sharpness, Speed, Output. Spread was dropped (Focus and Spread would both drive the frequencies). Each band's own detector already hears only its band, so no detector chains. It reacts to *loud* resonances (an absolute threshold), not to resonances relative to their neighbours as soothe does: that needs a new block. Tested: a −6 dB resonance cut 4+ dB, a −45 dB one and a 200 Hz tone untouched.
 - Chain: a loop in the code builds eight `DynamicEq` cuts spread over a range (default 2–8 kHz),
   each with `detector_chain = PeakEq` on its own band, so each reacts only to its own resonance.
 - Macros: **Depth** (all ranges), **Focus** (where the bands sit), **Spread** (how wide the range
@@ -213,8 +219,9 @@ Next for it:
 ## Build order
 
 1. **Factory snapshots + library descriptions/groups** — everything depends on them.
-2. Patches that need nothing new: **Air, Bleed Gate, Tamer, Bus Glue, Vocal Chain, Throw
-   Delay**. Each with its tests; the old factory patches move to `test-patches/`.
+2. ~~Patches that need nothing new~~ **built 2026-11-29**: Air, Bleed Gate, Tamer, Bus Glue,
+   Vocal Chain, Throw Delay, each with its promises tested (`crates/dsp/tests/stdlib.rs`); the old
+   factory patches moved to `test-patches/`. Their snapshots wait for step 1.
 3. **Visualizer**: first version built (band levels + hits, soft components); next its styles
    (the target-less macro, spectrum / waveform / stereo data).
 4. **Tape Machine** (Noise), **Room / Plate / Spring** (plate + spring algorithms).

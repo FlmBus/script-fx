@@ -1,0 +1,268 @@
+//! The standard library's promises (docs/research/stdlib.md): each factory patch, at its default
+//! macro settings unless a test says otherwise, does what it says, measured on test signals.
+
+use std::path::Path;
+
+use dsp::{Frame, Graph};
+use patch::{MACRO_SLOTS, Patch};
+
+const SR: f32 = 48_000.0;
+
+fn load(name: &str) -> Patch {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches").join(name);
+    Patch::load(&dir).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The patch's macros at their defaults, with some set by id.
+fn macros(p: &Patch, set: &[(&str, f32)]) -> [f32; MACRO_SLOTS] {
+    let mut m = [0.0; MACRO_SLOTS];
+    for (i, v) in m.iter_mut().enumerate().take(p.macros.len()) {
+        *v = p.macro_default(i);
+    }
+    for (id, v) in set {
+        m[p.macro_index(id).unwrap_or_else(|| panic!("no macro {id}"))] = *v;
+    }
+    m
+}
+
+/// Runs `x` through the patch (fresh graph) and returns the output, latency removed.
+fn run(p: &Patch, set: &[(&str, f32)], x: &[Frame]) -> Vec<Frame> {
+    let mut g = Graph::build(p, SR, &p.default_param_values());
+    g.set_transport(Some(120.0), None);
+    let lat = g.latency();
+    let mut y = x.to_vec();
+    y.extend(std::iter::repeat_n([0.0; 2], lat));
+    g.process_all(&macros(p, set), &mut y);
+    y.drain(..lat);
+    y
+}
+
+fn sine(freq: f32, db: f32, secs: f32) -> Vec<Frame> {
+    let a = 10f32.powf(db / 20.0);
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let x = a * (std::f32::consts::TAU * freq * i as f32 / SR).sin();
+            [x, x]
+        })
+        .collect()
+}
+
+/// White noise (fixed seed), mono on both channels.
+fn noise(db: f32, secs: f32) -> Vec<Frame> {
+    let a = 10f32.powf(db / 20.0) * 3f32.sqrt(); // uniform: RMS = amplitude / √3
+    let mut s: u32 = 0x1234_5678;
+    (0..(secs * SR) as usize)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            let x = a * (s as f32 / u32::MAX as f32 * 2.0 - 1.0);
+            [x, x]
+        })
+        .collect()
+}
+
+fn rms_db(x: &[Frame]) -> f32 {
+    let p = x.iter().map(|f| (f[0] * f[0] + f[1] * f[1]) * 0.5).sum::<f32>() / x.len().max(1) as f32;
+    10.0 * p.max(1e-20).log10()
+}
+
+/// Level (dB, as RMS) of one frequency in the left channel: a single-bin DFT.
+fn tone_db(x: &[Frame], freq: f32) -> f32 {
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+    for (i, f) in x.iter().enumerate() {
+        let w = std::f64::consts::TAU * freq as f64 * i as f64 / SR as f64;
+        re += f[0] as f64 * w.cos();
+        im += f[0] as f64 * w.sin();
+    }
+    let amp = 2.0 * (re * re + im * im).sqrt() / x.len() as f64;
+    20.0 * (amp / std::f64::consts::SQRT_2).max(1e-12).log10() as f32
+}
+
+/// The second half of a signal (envelopes and filters settled).
+fn tail(x: &[Frame]) -> &[Frame] {
+    &x[x.len() / 2..]
+}
+
+// ---------------------------------------------------------------- Air
+
+#[test]
+fn air_at_zero_is_the_input() {
+    let p = load("air");
+    let x = noise(-18.0, 0.5);
+    let y = run(&p, &[("air", 0.0), ("sparkle", 0.0), ("smooth", 0.0)], &x);
+    let diff: Vec<Frame> = x.iter().zip(&y).map(|(a, b)| [a[0] - b[0], a[1] - b[1]]).collect();
+    assert!(rms_db(&diff) < rms_db(&x) - 60.0, "residual {} dB", rms_db(&diff) - rms_db(&x));
+}
+
+#[test]
+fn air_adds_highs_and_leaves_the_lows() {
+    let p = load("air");
+    for (freq, min, max) in [(200.0, -0.5, 0.5), (12_000.0, 2.0, 12.0)] {
+        let x = sine(freq, -18.0, 0.5);
+        let gain = rms_db(tail(&run(&p, &[], &x))) - rms_db(tail(&x));
+        assert!((min..=max).contains(&gain), "{freq} Hz: {gain:.2} dB");
+    }
+}
+
+#[test]
+fn air_sparkle_makes_harmonics_of_the_highs_only() {
+    let p = load("air");
+    // a 3 kHz tone at full sparkle and the lowest focus: harmonics at 9 kHz appear
+    let y = run(&p, &[("sparkle", 1.0), ("focus", 0.0), ("air", 0.0), ("smooth", 0.0)], &sine(3000.0, -12.0, 0.5));
+    let h3 = tone_db(tail(&y), 9000.0) - tone_db(tail(&y), 3000.0);
+    assert!(h3 > -50.0, "3rd harmonic {h3:.1} dB below the tone");
+    // a 200 Hz tone: no harmonics (the exciter hears only the highs)
+    let y = run(&p, &[("sparkle", 1.0), ("focus", 0.0), ("air", 0.0), ("smooth", 0.0)], &sine(200.0, -12.0, 0.5));
+    let h3 = tone_db(tail(&y), 600.0) - tone_db(tail(&y), 200.0);
+    assert!(h3 < -70.0, "a low tone got dirty: {h3:.1} dB");
+}
+
+// ---------------------------------------------------------------- Bleed Gate
+
+/// Silence, then a decaying burst at `freq`, `db` loud, every 250 ms.
+fn hits(freq: f32, db: f32, secs: f32) -> Vec<Frame> {
+    let a = 10f32.powf(db / 20.0);
+    (0..(secs * SR) as usize)
+        .map(|i| {
+            let t = (i as f32 / SR) % 0.25;
+            let x = a * (-t * 25.0).exp() * (std::f32::consts::TAU * freq * t).sin();
+            [x, x]
+        })
+        .collect()
+}
+
+#[test]
+fn bleed_gate_opens_for_the_snare_not_the_hat() {
+    let p = load("bleed-gate");
+    let snare = hits(200.0, -20.0, 1.0);
+    let hat = hits(9000.0, -10.0, 1.0);
+    // half a second of silence first: the gate starts open and settles closed, as on a real track
+    let through = |x: &[Frame]| {
+        let mut padded = vec![[0.0; 2]; (SR * 0.5) as usize];
+        padded.extend_from_slice(x);
+        let y = run(&p, &[], &padded);
+        rms_db(&y[(SR * 0.5) as usize..]) - rms_db(x)
+    };
+    let (s, h) = (through(&snare), through(&hat));
+    assert!(s > -3.0, "snare should pass: {s:.1} dB");
+    assert!(h < -20.0, "hi-hat should stay out: {h:.1} dB");
+}
+
+// ---------------------------------------------------------------- Tamer
+
+#[test]
+fn tamer_cuts_a_loud_resonance_and_leaves_a_quiet_one() {
+    let p = load("tamer");
+    let f = 2000.0 * 4f32.powf(3.0 / 7.0); // on band 4
+    let loud = sine(f, -6.0, 1.0);
+    let cut = rms_db(tail(&run(&p, &[], &loud))) - rms_db(tail(&loud));
+    assert!(cut < -4.0, "a loud resonance: {cut:.1} dB");
+    let quiet = sine(f, -45.0, 1.0);
+    let kept = rms_db(tail(&run(&p, &[], &quiet))) - rms_db(tail(&quiet));
+    assert!(kept > -1.0, "a quiet one: {kept:.1} dB");
+    let low = sine(200.0, -6.0, 1.0);
+    let low_kept = rms_db(tail(&run(&p, &[], &low))) - rms_db(tail(&low));
+    assert!(low_kept.abs() < 0.5, "below the range: {low_kept:.1} dB");
+}
+
+// ---------------------------------------------------------------- Bus Glue
+
+#[test]
+fn bus_glue_is_gentle_at_its_defaults() {
+    let p = load("bus-glue");
+    let x = noise(-16.0, 2.0);
+    let change = rms_db(tail(&run(&p, &[], &x))) - rms_db(tail(&x));
+    assert!(change.abs() < 3.0, "level change {change:.1} dB");
+}
+
+#[test]
+fn bus_glue_compresses_less_on_the_kick() {
+    // equal levels: the detector hears 40 Hz high-passed, so it squeezes the low tone less
+    let p = load("bus-glue");
+    let gain = |freq: f32| {
+        let x = sine(freq, -6.0, 1.5);
+        rms_db(tail(&run(&p, &[("glue", 1.0), ("warmth", 0.0), ("width", 0.5), ("tilt", 0.5)], &x))) - rms_db(tail(&x))
+    };
+    let (kick, mids) = (gain(40.0), gain(1000.0));
+    assert!(kick > mids + 3.0, "40 Hz {kick:.1} dB, 1 kHz {mids:.1} dB");
+}
+
+#[test]
+fn bus_glue_keeps_the_lows_mono() {
+    let p = load("bus-glue");
+    // a 50 Hz tone in the left channel only: its side part is removed, both sides end up equal
+    let x: Vec<Frame> = sine(50.0, -12.0, 1.0).into_iter().map(|f| [f[0], 0.0]).collect();
+    let y = run(&p, &[("glue", 0.0)], &x);
+    let (l, r) = (tail(&y).iter().map(|f| f[0] * f[0]).sum::<f32>(), tail(&y).iter().map(|f| f[1] * f[1]).sum::<f32>());
+    let diff_db = 10.0 * (l / r).log10();
+    assert!(diff_db.abs() < 1.0, "L/R differ by {diff_db:.1} dB");
+}
+
+// ---------------------------------------------------------------- Vocal Chain
+
+#[test]
+fn vocal_chain_evens_out_the_level() {
+    let p = load("vocal-chain");
+    let level = |db: f32| {
+        let x = sine(1000.0, db, 2.0);
+        rms_db(tail(&run(&p, &[], &x)))
+    };
+    let swing = level(-10.0) - level(-30.0);
+    assert!(swing < 14.0, "a 20 dB swing comes out as {swing:.1} dB");
+}
+
+#[test]
+fn vocal_chain_tames_sibilance() {
+    // what De-ess (at its default, against off) does to a loud "s" and to the voice
+    let p = load("vocal-chain");
+    let effect = |freq: f32| {
+        let x = sine(freq, -14.0, 1.0);
+        rms_db(tail(&run(&p, &[], &x))) - rms_db(tail(&run(&p, &[("deess", 0.0)], &x)))
+    };
+    let (ess, voice) = (effect(7500.0), effect(1000.0));
+    assert!(ess < -3.0, "7.5 kHz: {ess:.1} dB"); // gentle by default; the compressors after it give some back
+    assert!(voice.abs() < 0.5, "1 kHz: {voice:.1} dB");
+}
+
+// ---------------------------------------------------------------- Throw Delay
+
+#[test]
+fn throw_delay_echoes_on_the_beat_and_darker_each_time() {
+    let p = load("throw-delay");
+    // a click: at 120 BPM a quarter note is 500 ms
+    let mut x = vec![[0.0; 2]; (SR * 2.2) as usize];
+    for (i, f) in x.iter_mut().take(48).enumerate() {
+        let v = if i % 2 == 0 { 0.9 } else { -0.9 }; // broadband
+        *f = [v, v];
+    }
+    let y = run(&p, &[("throw", 1.0), ("repeats", 0.6)], &x);
+    let window = |at: f32| {
+        let s = (at * SR) as usize;
+        &y[s.saturating_sub(480)..s + 2400]
+    };
+    let energy = |w: &[Frame]| w.iter().map(|f| f[0] * f[0] + f[1] * f[1]).sum::<f32>();
+    let first = window(0.5);
+    let gap = window(0.25);
+    assert!(energy(first) > 100.0 * energy(gap), "an echo at 500 ms");
+    // brightness: the share of the energy in the first difference (high frequencies)
+    let bright = |w: &[Frame]| {
+        let d: f32 = w.windows(2).map(|p| (p[1][0] - p[0][0]).powi(2) + (p[1][1] - p[0][1]).powi(2)).sum();
+        d / energy(w).max(1e-20)
+    };
+    let (b1, b2) = (bright(window(0.5)), bright(window(1.5)));
+    assert!(b2 < b1 * 0.8, "repeat 3 ({b2:.4}) not darker than repeat 1 ({b1:.4})");
+}
+
+// ---------------------------------------------------------------- all of them
+
+#[test]
+fn every_factory_patch_is_quiet_on_silence_and_finite_on_noise() {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "visualizer"] {
+        let p = load(name);
+        let y = run(&p, &[], &vec![[0.0; 2]; 4800]);
+        assert!(y.iter().all(|f| f[0].abs() < 1e-6 && f[1].abs() < 1e-6), "{name}: noise out of silence");
+        let y = run(&p, &[], &noise(-6.0, 0.5));
+        assert!(y.iter().all(|f| f[0].is_finite() && f[1].is_finite() && f[0].abs() < 4.0), "{name}: blew up");
+    }
+}

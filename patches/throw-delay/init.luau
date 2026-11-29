@@ -1,0 +1,38 @@
+-- Throw Delay: tempo-synced echoes that get darker and dirtier with every repeat, and step back
+-- while the singer sings. Automate Throw on the last word of a line ("throw it into the delay").
+--
+--   input ─ delay (quarter notes, ping-pong) ─ output
+--             └ every repeat: high-pass → low-pass (Dark) → tape (Dirt) ┘
+--   Follow (the input's level) pulls the echo level down while the input is loud: ducking
+--
+-- Why the loop processing: real tape and analog echoes lose top and gain grit on each pass, so
+-- the repeats fall behind the voice instead of fighting it. Why ducking: the echoes fill the gaps
+-- between phrases and stay out of the way of the words.
+-- On a send: Throw all the way up = only the echoes (no dry signal).
+-- The lesson: processing inside the feedback loop, and a modulator (Follow) on a knob. How
+-- hard it ducks is that route's amount: drag it in the Matrix.
+
+local dark = Blocks.LowPass.new("dark", { freq = 5000, slope = 12 })
+local dirt = Blocks.Tape.new("dirt", { drive = 4, wow = 10, flutter = 5 })
+local echo = Blocks.Delay.new("echo", {
+  sync = "1/4", feedback = 35, mix = 30, pingpong = true,
+  feedback_chain = Chain.new { Blocks.HighPass.new("thin", { freq = 300, slope = 12 }), dark, dirt },
+})
+
+local macros = {
+  Macro.new("throw", "Throw", { default = 0.3 }):drives(echo.params.mix, { from = 0, to = 100 }),
+  Macro.new("repeats", "Repeats", { default = 0.4 }):drives(echo.params.feedback, { from = 0, to = 90 }),
+  Macro.new("dark", "Dark", { default = 0.4 }):drives(dark.params.freq, { from = 14000, to = 1500, curve = "exp" }),
+  Macro.new("dirt", "Dirt", { default = 0.25 })
+    :drives(dirt.params.drive, { from = 0, to = 18 })
+    :drives(dirt.params.wow, { from = 0, to = 40 }),
+}
+
+return Patch.new("Throw Delay", {
+  author = "FlmBus",
+  chain = Chain.new { echo },
+  macros = macros,
+  modulators = { { id = "follow", attack_ms = 5, release_ms = 250 } },
+  assignments = { { source = "follow", destination = echo.params.mix, amount = -1 } },
+  theme = { colors = { accent = "#ffd166", bg = "#16130c", ink = "#fff6df" } },
+})
