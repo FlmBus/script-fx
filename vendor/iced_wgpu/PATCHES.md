@@ -51,3 +51,15 @@ marked `PATCH(scriptfx)`.
   split). Without one, the whole frame goes through the blur and `keep` as before.
 - Why here: iced can't render a widget subtree to a texture, and the baseview shell doesn't
   support window screenshots, so a full-frame pass in the renderer is the only place for it.
+
+## 3. No layer merging (`src/lib.rs`, `prepare`)
+
+- `iced_graphics` 0.14's `layer::Stack::merge` has an off-by-one: when it accepts a candidate
+  layer it records `target_index = current`, the layer *above* the candidate. When the scan has
+  skipped an empty layer on the way, that is the empty layer, and the layers above are merged into
+  it, under its clip. In the shell, the chain under the block modal's camera (`shell/zoom.rs`,
+  clipped to the stage) was merged into the window-sized layer a `stack!` opens around it, and the
+  zoomed chain drew over the title bar and past the stage's edges (hidden inside the stage by the
+  modal's veil). Without the skip, the off-by-one makes the merge a near no-op anyway.
+- `prepare` now always flushes instead of merging (it already did while the frame is split at the
+  backdrop). Drop this patch once `iced_graphics` sets `target_index = current - 1`.

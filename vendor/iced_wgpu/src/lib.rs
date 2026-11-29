@@ -382,12 +382,14 @@ impl Renderer {
             viewport.physical_size(),
         ));
 
-        // PATCH(scriptfx): no merging while the frame is split at the backdrop.
-        if merge {
-            self.layers.merge();
-        } else {
-            self.layers.flush();
-        }
+        // PATCH(scriptfx): no merging at all. `iced_graphics` 0.14's `Stack::merge` picks the
+        // layer one above the candidate it accepted (`target_index = current`), so after it
+        // skipped an empty layer it merges into that empty layer, under that layer's clip: a
+        // layer clipped to the stage ended up clipped to the window (the zoomed chain drew over
+        // the title bar). Off by one, it merges next to nothing otherwise. (While the frame is
+        // split at the backdrop, merging would also move content across the split.)
+        let _ = merge;
+        self.layers.flush();
 
         for layer in self.layers.iter() {
             let clip_bounds = layer.bounds * scale_factor;
