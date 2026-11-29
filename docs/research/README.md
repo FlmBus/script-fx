@@ -1,7 +1,8 @@
 # Research, concepts, measurements
 
-What each file is and how current it is. The project's state and decisions are in
-[`../STATUS.md`](../STATUS.md); a file here is background, not the last word, unless STATUS says so.
+What each file is and how current it is. Decisions are in
+[`../DECISIONS.md`](../DECISIONS.md), open work in the [issues](https://github.com/FlmBus/script-fx/issues); a file here is background, not
+the last word, unless it says it is the source of truth.
 
 | File | What | Status |
 |---|---|---|
@@ -13,7 +14,7 @@ What each file is and how current it is. The project's state and decisions are i
 | [`chain-editor.md`](chain-editor.md) | Concept: chain view, block pages, drawer, modulators, Matrix, knob cell (mockup session) | Reference; partly built, deviations listed at its top |
 | [`chain-layout.md`](chain-layout.md) | Chain view alternatives sketched 2026-11-25: metro map, vertical rack, styled rack with bus-bar splits (mockups `chain-*.html`); tree kept, wire-free editing gestures | Contender only; the current chain view stays |
 | [`llm-adapter.md`](llm-adapter.md) | Which layer the LLM integration builds on (backends, CLI runners, patch tools) | Decided (own `Backend` layer); not built |
-| [`patch-code-and-sharing.md`](patch-code-and-sharing.md) | How much code patches get; sharing them safely (precedents, threat model) | Background for "Open directions" in STATUS |
+| [`patch-code-and-sharing.md`](patch-code-and-sharing.md) | How much code patches get; sharing them safely (precedents, threat model) | Background for [#36](https://github.com/FlmBus/script-fx/issues/36) and [#37](https://github.com/FlmBus/script-fx/issues/37) |
 | [`kontakt-ui.md`](kontakt-ui.md) | How Kontakt does instrument UIs | Background |
 | [`raster-ui-plan.md`](raster-ui-plan.md) | Raster layers, sprite sheets, shader layers, effects toggle | Its "scrap the components" decision was reversed; the rest are open ideas |
 | [`patch-fonts.md`](patch-fonts.md) | Image-based and SVG fonts for patches | Built for titles; ControlPanel text next |

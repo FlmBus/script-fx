@@ -1,7 +1,7 @@
 # ScriptFX glossary
 
 _The terms we use in code, UI and docs. One name per thing: if a word is in the "Avoid" list at the
-bottom, it lost. The project's state and next steps are in [`STATUS.md`](STATUS.md); concepts and
+bottom, it lost. Open work and next steps are [GitHub issues](https://github.com/FlmBus/script-fx/issues), decisions in [`DECISIONS.md`](DECISIONS.md); concepts and
 research in [`research/`](research/)._
 
 **Terminology for the viewport was settled on 2026-11-25** (Flemming): the three-tier

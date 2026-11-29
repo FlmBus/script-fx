@@ -2,8 +2,8 @@
 
 _2026-11-19. Question (Flemming): which platform abstraction/adapter should the LLM integration use,
 ideally one that also supports Claude Code subscriptions? Status: **research; recommendation at the
-end** (own trait + two adapter families, not one framework). Related: STATUS next steps "LLM integration",
-[`../STATUS.md`](../STATUS.md)._
+end** (own trait + two adapter families, not one framework). Related: [#13](https://github.com/FlmBus/script-fx/issues/13),
+[#24](https://github.com/FlmBus/script-fx/issues/24)._
 
 Prices, quotas and ToS below were read on 2026-11-18/19; free tiers move monthly, so re-check before
 hardcoding any of it.

@@ -176,7 +176,7 @@ debug) and looked frozen; the dev profile now optimizes dependencies.
 
 Built the Surface and Chain views, block pages with DSP-based previews and a zoom transition,
 Serum-style modulation slots and knob cells, and the macro rail. The Matrix and modulators remain
-planned; see [`STATUS.md`](STATUS.md) for the current state and open work.
+planned; see the [issues](https://github.com/FlmBus/script-fx/issues) for open work.
 
 ## 2026-11-19 · Patch isolation, theme restructure, shell UI reboot decision
 

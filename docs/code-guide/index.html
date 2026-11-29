@@ -587,7 +587,7 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
             <li><div class="row"><span class="p">patches/</span><span class="d">the six factory patches, in Luau; <code>.types/</code> holds the API's type definitions</span></div></li>
             <li><div class="row"><span class="p">test-patches/</span><span class="d">patches used for testing, shipped with test builds</span></div></li>
             <li><div class="row"><span class="p">vendor/</span><span class="d">five borrowed libraries, copied in and patched</span></div></li>
-            <li><div class="row"><span class="p">docs/</span><span class="d">STATUS, GLOSSARY, HISTORY and research notes</span></div></li>
+            <li><div class="row"><span class="p">docs/</span><span class="d">DECISIONS, GLOSSARY, HISTORY and research notes</span></div></li>
             <li><div class="row"><span class="p">.github/</span><span class="d">CI: tests and builds for Linux, Windows, macOS</span></div></li>
             <li><div class="row"><span class="p">Cargo.toml</span><span class="d">lists the crates; points the borrowed libraries at <code>vendor/</code></span></div></li>
             <li><div class="row"><span class="p">README.md</span><span class="d">how to build, run, write patches and release</span></div></li>
@@ -617,7 +617,7 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
 <section id="rust">
   <p class="eyebrow">Concepts</p>
   <h2>Rust words you'll meet</h2>
-  <p>About sixteen words get you through most of this code. Rust was picked partly because it reads well for a Go developer (<code>docs/STATUS.md</code>), so the last column gives the nearest Go idea.</p>
+  <p>About sixteen words get you through most of this code. Rust was picked partly because it reads well for a Go developer (<code>docs/DECISIONS.md</code>), so the last column gives the nearest Go idea.</p>
 
   <div class="decoder">
     <table>
@@ -1357,7 +1357,7 @@ cargo run -p llm --example ask -- patches tape-glow <span class="s">"make it dar
     <li><span class="num">4</span><p><code>crates/plugin/src/lib.rs</code>: <code>activate()</code> and <code>process()</code>, where the DAW meets the code.</p></li>
     <li><span class="num">5</span><p><code>crates/dsp/src/lib.rs</code>: <code>Graph::process</code>, the sound, 32 frames at a time.</p></li>
     <li><span class="num">6</span><p><code>crates/plugin/src/shell/mod.rs</code>: its first 30 lines list every part of the window.</p></li>
-    <li><span class="num">7</span><p><code>docs/STATUS.md</code> and <code>docs/GLOSSARY.md</code>: where the project stands, and what everything is called.</p></li>
+    <li><span class="num">7</span><p>The <a href="https://github.com/FlmBus/script-fx/issues">issues</a> (label <code>next</code> first), <code>docs/DECISIONS.md</code> and <code>docs/GLOSSARY.md</code>: what's being worked on, why things are the way they are, and what everything is called.</p></li>
   </ol>
 
   <h3>Where is …?</h3>
