@@ -500,8 +500,14 @@ impl Shell {
                     listen::Status::Analyzing => 2.0,
                     listen::Status::Idle => 0.0,
                 };
-                let fingerprint =
-                    quality::fingerprint(&self.session.values, rasters, &[self.slide_t(), self.library_t(), listen_t]);
+                // The window's size too: while the host resizes it, the layout follows at full rate
+                // (idling, it caught up at 10 fps and seemed to glide to the new size).
+                let (win_w, win_h) = theme::window_size();
+                let fingerprint = quality::fingerprint(
+                    &self.session.values,
+                    rasters,
+                    &[self.slide_t(), self.library_t(), listen_t, win_w, win_h],
+                );
                 if fingerprint != self.fingerprint {
                     self.fingerprint = fingerprint;
                     quality::note_activity();
