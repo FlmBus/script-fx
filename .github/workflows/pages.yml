@@ -1,0 +1,43 @@
+name: Code guide (GitHub Pages)
+
+# Publishes docs/code-guide/ (a static HTML page) as the repository's GitHub Pages site:
+# https://flmbus.github.io/script-fx/
+#
+# - push to main that touches the guide (or this file): deploy;
+# - by hand: Actions → "Code guide (GitHub Pages)" → Run workflow.
+# Only docs/code-guide/ is published, nothing else from the repository. Pages is set to
+# "GitHub Actions" as its source (Settings → Pages).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/code-guide/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer one waits instead of cancelling a deployment halfway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/code-guide
+      - id: deployment
+        uses: actions/deploy-pages@v5
