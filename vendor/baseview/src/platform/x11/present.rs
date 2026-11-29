@@ -55,6 +55,9 @@ pub struct PresentState {
     draw_now: bool,
     last_requested_serial: Option<u32>,
     last_received_present: Option<(u32, u64)>,
+    /// PATCH(scriptfx): the fallback frame timer is running (one per window: a second one, from
+    /// a `MapNotify` after an unmap, would double the frame rate).
+    frame_timer: bool,
 }
 
 impl PresentState {
@@ -114,27 +117,48 @@ impl PresentState {
 
 impl PresentState {
     pub fn handle_window_mapped(
-        &self, shared: &PresentStateShared, window: &XcbWindow, loop_handle: &LoopHandle<EventLoop>,
+        &mut self, shared: &PresentStateShared, window: &XcbWindow,
+        loop_handle: &LoopHandle<EventLoop>,
     ) -> Result<(), FatalError> {
         // PATCH(scriptfx): always pace frames with the timer. Under XWayland (NVIDIA, Hyprland)
         // the Present-extension pacing doesn't throttle and the event loop spins at 100 % CPU.
         // The opt-in env var keeps the original path available for testing.
-        if std::env::var_os("BASEVIEW_X11_PRESENT").is_some()
-            && window.present_supported()
-            && window.present_select_input()?
-        {
+        if Self::use_present() && window.present_supported() && window.present_select_input()? {
             shared.present_notify_requested.set(true);
         } else {
-            Self::setup_fallback_frame_timer(loop_handle)?;
+            self.setup_fallback_frame_timer(loop_handle)?;
         }
 
         Ok(())
+    }
+
+    /// PATCH(scriptfx): the Present path only when asked for (`BASEVIEW_X11_PRESENT=1`).
+    fn use_present() -> bool {
+        std::env::var_os("BASEVIEW_X11_PRESENT").is_some()
+    }
+
+    /// PATCH(scriptfx): start the frame timer when the window's event loop is made, not on its
+    /// `MapNotify`. Reaper (Linux, XWayland) reopening the editor gave the new window no
+    /// `MapNotify`, so it never got a frame timer and drew only on iced_baseview's 250 ms poll:
+    /// ~4 fps after the first reopen (2026-11-29).
+    pub(crate) fn start_frame_timer(
+        &mut self, loop_handle: &LoopHandle<EventLoop>,
+    ) -> Result<(), calloop::Error> {
+        if Self::use_present() {
+            return Ok(());
+        }
+        self.setup_fallback_frame_timer(loop_handle)
     }
 }
 
 impl PresentState {
     pub fn new() -> Self {
-        Self { draw_now: false, last_requested_serial: None, last_received_present: None }
+        Self {
+            draw_now: false,
+            last_requested_serial: None,
+            last_received_present: None,
+            frame_timer: false,
+        }
     }
 
     pub fn handle_present_complete_notify(&mut self, e: CompleteNotifyEvent) {
@@ -164,8 +188,11 @@ impl PresentState {
     }
 
     fn setup_fallback_frame_timer(
-        loop_handle: &LoopHandle<EventLoop>,
+        &mut self, loop_handle: &LoopHandle<EventLoop>,
     ) -> Result<(), calloop::Error> {
+        if self.frame_timer {
+            return Ok(());
+        }
         const FRAME_INTERVAL: Duration = Duration::from_millis(15);
 
         fn handle_frame(evloop: &mut EventLoop, previous_deadline: Instant) -> TimeoutAction {
@@ -191,6 +218,7 @@ impl PresentState {
         loop_handle
             .insert_source(Timer::from_duration(FRAME_INTERVAL), |i, _, e| handle_frame(e, i))
             .map_err(|e| e.error)?;
+        self.frame_timer = true;
 
         Ok(())
     }
@@ -230,7 +258,7 @@ impl PresentState {
             self.last_requested_serial = Some(next_serial);
         } else {
             self.last_requested_serial = None;
-            Self::setup_fallback_frame_timer(loop_handle)?;
+            self.setup_fallback_frame_timer(loop_handle)?;
         }
         shared.present_notify_requested.set(false);
 

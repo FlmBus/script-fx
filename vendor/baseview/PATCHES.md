@@ -39,3 +39,14 @@ The resulting ConfigureNotify resizes iced and tells the host (`HostCallbacks::r
   between 1045 × 893 and 836 × 714); Carla kept alternating and stopped responding.
 - Fixed-size windows now ignore the parent's size; the app decides it and the host gets it through
   `request_resize` / the editor's `size()`. Resizable windows follow the parent as before.
+
+## 4. X11: the frame timer starts with the window, not on `MapNotify` (`src/platform/x11/present.rs`, `event_loop.rs`)
+
+- Patch 1's frame timer was set up when the window got its `MapNotify`. In Reaper on Linux
+  (XWayland, NVIDIA) the first editor window got one; after closing and reopening the editor, the
+  new window didn't, so it had no frame timer and drew only on iced_baseview's 250 ms poll: ~4 fps,
+  each frame ~1 ms of work and ~250 ms of waiting (diagnostics log, 2026-11-29: 60 fps until the
+  first `editor: closed`, 3–7 fps in every window after it).
+- `EventLoop::new` now starts the timer (`PresentState::start_frame_timer`), unless
+  `BASEVIEW_X11_PRESENT=1` asks for the Present path. A flag keeps it to one timer per window, so a
+  later `MapNotify` (or the Present fallback) doesn't add a second one and double the frame rate.
