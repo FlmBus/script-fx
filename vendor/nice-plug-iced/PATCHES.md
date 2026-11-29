@@ -34,3 +34,10 @@ marked `PATCH(scriptfx)`.
   1) the host resized it to, so `size()`, the size checks and a zoom change start from it.
   Upstream's `sync_window_size` stores the window's scale factor (which includes the zoom) as the
   system's, so `wanted_size` would apply the zoom twice.
+
+## 4. The current track info, not only its changes (`src/editor.rs`, `IcedNiceContext::track_info`)
+
+- `new_track_info()` reports the host's track name/colour once per change (a flag it clears). The
+  first editor window took it; a window opened later never learned the track's name (Listen's
+  captures and passive mode said "track-1"). `track_info()` returns the last one the host gave,
+  changed or not; the shell reads it when a window opens.

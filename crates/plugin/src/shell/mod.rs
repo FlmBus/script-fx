@@ -254,6 +254,8 @@ pub enum Message {
 
 impl Shell {
     fn new(plugin: PersistentState<Plugin>, ctx: IcedNiceContext) -> Self {
+        let track = Some(ctx.track_info().name().trim().to_owned()).filter(|n| !n.is_empty());
+        nice_plug::nice_log!("track: {:?} when the window opened", track);
         // The compositor exists by now, so this logs the GPU report with the window's first line.
         crate::diag::editor_open(true);
         Self {
@@ -273,7 +275,9 @@ impl Shell {
             now: Instant::now(),
             dragging_macro: None,
             passive: false,
-            track: None,
+            // The name the host gave already (a window opened after the first one wouldn't hear it
+            // again: `new_track_info` reports a change only once).
+            track,
             captures: captures::Usage::default(),
             settings: { let s = UserSettings::load(); apply_theme(s.theme); s },
             ai_key: String::new(),
@@ -387,6 +391,7 @@ impl Shell {
                 if let Some(info) = self.ctx.new_track_info() {
                     let name = info.name().trim();
                     self.track = (!name.is_empty()).then(|| name.to_owned());
+                    nice_plug::nice_log!("track: {:?} from the host", self.track);
                 }
                 if !self.restored {
                     self.restored = true;

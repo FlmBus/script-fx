@@ -473,6 +473,13 @@ impl IcedNiceContext {
     pub fn new_track_info(&self) -> Option<TrackInfo> {
         self.editor_state.new_track_info()
     }
+
+    /// PATCH(scriptfx): the track information the host gave last, changed or not. A window opened
+    /// after the first one needs it: [`Self::new_track_info`] only reports a change once, so the
+    /// first window took it and later ones never learned the track's name.
+    pub fn track_info(&self) -> TrackInfo {
+        self.editor_state.track_info.lock().unwrap().clone()
+    }
 }
 
 impl Clone for IcedNiceContext {
