@@ -107,7 +107,6 @@ fn sound(patch: &Patch) -> Vec<String> {
 }
 
 fn types(dir: &Path, cancel: &Cancel) -> Vec<String> {
-    let Some(bin) = luau_lsp() else { return Vec::new() };
     // Our own copy of the definitions and strict mode, next to the patch copy being checked.
     let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { return Vec::new() };
     let copy = match workspace::Staged::new(dir.parent().unwrap_or(dir), name, false, &Default::default()) {
@@ -118,6 +117,7 @@ fn types(dir: &Path, cancel: &Cancel) -> Vec<String> {
     if std::fs::write(base.join("scriptfx.d.luau"), DEFS).and(std::fs::write(base.join(".luaurc"), LUAURC)).is_err() {
         return Vec::new();
     }
+    let Some(bin) = luau_lsp(base) else { return Vec::new() };
     let files = workspace::read_luau(&copy.dir);
     let mut c = Command::new(bin);
     c.current_dir(base)
@@ -136,19 +136,70 @@ fn types(dir: &Path, cancel: &Cancel) -> Vec<String> {
         .collect()
 }
 
-fn luau_lsp() -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "luau-lsp.exe" } else { "luau-lsp" };
+/// The first `luau-lsp` that runs (`--version`) in `cwd`, the folder the check runs it in; found
+/// once per process. A file of that name isn't enough: mise's shim (`~/.local/share/mise/shims`,
+/// on the PATH where mise is set up with shims) only works inside a folder with a `mise.toml`,
+/// and the staged copy is outside the project. There it printed "No version is set for shim" and
+/// failed, which read as type errors in every patch (2026-11-29).
+fn luau_lsp(cwd: &Path) -> Option<PathBuf> {
+    static BIN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    BIN.get_or_init(|| first_working(candidates(), cwd)).clone()
+}
+
+const EXE: &str = if cfg!(windows) { "luau-lsp.exe" } else { "luau-lsp" };
+
+/// Where `luau-lsp` may be: the PATH, `~/.local/bin`, then mise's installs (newest first), so the
+/// plugin finds it even when the DAW was started without mise on its PATH.
+fn candidates() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
+    let mut out: Vec<PathBuf> = std::env::split_paths(&path)
         .filter(|d| d.is_absolute())
         .chain(dirs::home_dir().map(|h| h.join(".local/bin")))
-        .map(|d| d.join(exe))
-        .find(|p| p.is_file())
+        .map(|d| d.join(EXE))
+        .collect();
+    let mise = std::env::var_os("MISE_DATA_DIR").map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".local/share/mise")));
+    if let Some(Ok(tools)) = mise.map(|m| std::fs::read_dir(m.join("installs"))) {
+        for tool in tools.flatten().filter(|t| t.file_name().to_string_lossy().contains("luau-lsp")) {
+            let Ok(versions) = std::fs::read_dir(tool.path()) else { continue };
+            let mut versions: Vec<PathBuf> = versions.flatten().map(|v| v.path().join(EXE)).collect();
+            versions.sort();
+            out.extend(versions.into_iter().rev());
+        }
+    }
+    out
+}
+
+fn first_working(candidates: Vec<PathBuf>, cwd: &Path) -> Option<PathBuf> {
+    candidates.into_iter().filter(|p| p.is_file()).find(|p| {
+        let mut c = Command::new(p);
+        c.current_dir(cwd).arg("--version");
+        matches!(crate::claude::run(&mut c, String::new(), &Cancel::default(), Duration::from_secs(10)), Ok((true, _, _)))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `luau-lsp` that fails to run (mise's shim outside a project) is passed over.
+    #[cfg(unix)]
+    #[test]
+    fn a_luau_lsp_that_fails_is_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("llm-lsp-{}", std::process::id()));
+        let script = |name: &str, code: u8| {
+            let p = d.join(name).join(EXE);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let (shim, real) = (script("shim", 1), script("real", 0));
+        let missing = d.join("missing").join(EXE);
+        assert_eq!(first_working(vec![missing.clone(), shim.clone(), real.clone()], &d), Some(real));
+        assert_eq!(first_working(vec![missing, shim], &d), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn factory_patches_pass() {
