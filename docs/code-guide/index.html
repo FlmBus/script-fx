@@ -581,7 +581,7 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
                 <li><div class="row"><span class="p">analysis/</span><span class="d">measures recorded audio</span></div></li>
                 <li><div class="row"><span class="p">llm/</span><span class="d">the AI behind the chat</span></div></li>
                 <li><div class="row"><span class="p">plugin/</span><span class="d">the plugin and its window, the “shell”</span></div></li>
-                <li><div class="row"><span class="p">xtask/</span><span class="d">build helper that packages the plugin</span></div></li>
+                <li><div class="row"><span class="p">xtask/</span><span class="d">build helper: packages the plugin, cuts versions</span></div></li>
               </ul>
             </li>
             <li><div class="row"><span class="p">patches/</span><span class="d">the six factory patches, in Luau; <code>.types/</code> holds the API's type definitions</span></div></li>
@@ -590,7 +590,8 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
             <li><div class="row"><span class="p">docs/</span><span class="d">STATUS, GLOSSARY, HISTORY and research notes</span></div></li>
             <li><div class="row"><span class="p">.github/</span><span class="d">CI: tests and builds for Linux, Windows, macOS</span></div></li>
             <li><div class="row"><span class="p">Cargo.toml</span><span class="d">lists the crates; points the borrowed libraries at <code>vendor/</code></span></div></li>
-            <li><div class="row"><span class="p">README.md</span><span class="d">how to build, run and write patches</span></div></li>
+            <li><div class="row"><span class="p">README.md</span><span class="d">how to build, run, write patches and release</span></div></li>
+            <li><div class="row"><span class="p">CHANGELOG.md</span><span class="d">what changed in each version</span></div></li>
           </ul>
         </li>
       </ul>
@@ -605,7 +606,7 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
         <div class="bar-row" role="row" title="llm: 1,312 lines"><span role="rowheader"><code>llm</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:7.4%"></span></span><span class="bar-val" role="cell">1,312</span></div>
         <div class="bar-row" role="row" title="ui-components: 1,066 lines"><span role="rowheader"><code>ui-components</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:6%"></span></span><span class="bar-val" role="cell">1,066</span></div>
         <div class="bar-row" role="row" title="analysis: 714 lines"><span role="rowheader"><code>analysis</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:4.1%"></span></span><span class="bar-val" role="cell">714</span></div>
-        <div class="bar-row" role="row" title="xtask: 5 lines"><span role="rowheader"><code>xtask</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:0%"></span></span><span class="bar-val" role="cell">5</span></div>
+        <div class="bar-row" role="row" title="xtask: 286 lines"><span role="rowheader"><code>xtask</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:1.6%"></span></span><span class="bar-val" role="cell">286</span></div>
       </div>
       <figcaption>About 32,000 lines of our own Rust and Luau. Most of it is the window: <code>plugin/src/shell/</code> alone is 14,467 lines. <code>vendor/</code> adds 51,787 lines of other people's code that you never need to read.</figcaption>
     </figure>
@@ -711,13 +712,13 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
 
         <rect x="720" y="456" width="220" height="80" rx="14" class="n-dash"/>
         <text x="740" y="482" class="t-name">xtask</text>
-        <text x="740" y="503">packages the plugin</text>
+        <text x="740" y="503">packages and releases it</text>
         <text x="740" y="523" class="t-s">a build tool, not part of it</text>
       </svg>
     </div>
     <figcaption>Read it top-down: an arrow means “uses”. Nothing points up, so the lower crates never depend on the plugin or the window. <code>patch</code> (teal: it's where Luau lives) is the shared vocabulary; <code>dsp</code> (orange) makes the sound; <code>analysis</code> needs nothing else at all.</figcaption>
   </figure>
-  <p>The layering pays off twice. The sound engine, the UI renderer and the AI's checker all read a patch through the same <code>patch</code> crate, so they can't disagree about what a patch means. And because nothing points up, the lower crates can be tested without a DAW or a window, which is what most of the 232 tests do.</p>
+  <p>The layering pays off twice. The sound engine, the UI renderer and the AI's checker all read a patch through the same <code>patch</code> crate, so they can't disagree about what a patch means. And because nothing points up, the lower crates can be tested without a DAW or a window, which is what most of the 235 tests do.</p>
 </section>
 
 <!-- ============================================================ 6 -->
@@ -1105,7 +1106,8 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
       <p class="what">The build helper.</p>
       <p class="uses">Uses nice-plug-xtask · not part of the plugin</p>
       <ul class="files">
-        <li><code>main.rs</code><span>Five lines. <code>cargo xtask bundle scriptfx --release</code> makes <code>ScriptFX.vst3</code> and <code>ScriptFX.clap</code>.</span></li>
+        <li><code>main.rs</code><span><code>cargo xtask bundle scriptfx --release</code> makes <code>ScriptFX.vst3</code> and <code>ScriptFX.clap</code>.</span></li>
+        <li><code>release.rs</code><span><code>cargo xtask release minor</code> cuts a version: bumps it, writes <code>CHANGELOG.md</code>, tags and pushes.</span></li>
       </ul>
     </article>
 
@@ -1321,8 +1323,9 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
   </div>
 
   <h3>Commands you'll use</h3>
-<pre class="code shell-cmds"><code>cargo test --workspace                          <span class="c"># all 232 tests</span>
+<pre class="code shell-cmds"><code>cargo test --workspace                          <span class="c"># all 235 tests</span>
 cargo xtask bundle scriptfx --release           <span class="c"># → ScriptFX.vst3 and ScriptFX.clap</span>
+cargo xtask release minor                       <span class="c"># a new version: changelog, tag, release</span>
 cargo build --release -p scriptfx --bin scriptfx  <span class="c"># the standalone app</span>
 cargo run --release -p ui-components --example render -- patches/tape-glow out.png
 cargo run --release -p analysis --example analyze -- file.wav
@@ -1337,7 +1340,7 @@ cargo run -p llm --example ask -- patches tape-glow <span class="s">"make it dar
     <span class="to" aria-hidden="true">→</span>
     <div class="st"><b>Build ×3</b>Linux, Windows, macOS: VST3, CLAP, standalone, helper scripts</div>
     <span class="to" aria-hidden="true">→</span>
-    <div class="st"><b>Publish</b><code>main</code> → the “nightly” pre-release; a <code>v*</code> tag → a release</div>
+    <div class="st"><b>Publish</b><code>main</code> → the “nightly” pre-release; a <code>v*</code> tag → a release, its notes from <code>CHANGELOG.md</code></div>
   </div>
   <p class="small">Defined in <code>.github/workflows/build.yml</code>. Test builds include diagnostics: a log file per run (<code>plugin/src/diag.rs</code>).</p>
 </section>
@@ -1371,6 +1374,7 @@ cargo run -p llm --example ask -- patches tape-glow <span class="s">"make it dar
         <tr><td>what a project saves</td><td><code>FxParams</code> in <code>crates/plugin/src/lib.rs</code></td></tr>
         <tr><td>the window's colours and fonts</td><td><code>shell/theme.rs</code></td></tr>
         <tr><td>what Listen measures</td><td><code>crates/analysis/src/lib.rs</code></td></tr>
+        <tr><td>the version, or cut a release</td><td><code>cargo xtask release</code> (README, “Releasing”); the version is in the root <code>Cargo.toml</code></td></tr>
       </tbody>
     </table>
   </div>

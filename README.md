@@ -19,7 +19,7 @@ crates/analysis      offline analysis of a capture → LLM-friendly JSON (loudne
 crates/llm           the chat's LLM: backends (claude CLI, OpenAI-compatible API), prompt, staging + checks, commit/undo
 crates/ui-components reactive Luau components → SVG → one cached layer per component (a patch's own surface)
 crates/plugin        package `scriptfx`: nice-plug plugin (VST3/CLAP/standalone) + the iced shell (src/shell/, one module per section)
-crates/xtask         `cargo xtask bundle` (nice-plug-xtask)
+crates/xtask         `cargo xtask bundle` (nice-plug-xtask), `cargo xtask release` (see Releasing)
 vendor/nice-plug*    patched nice-plug (runtime parameter names), see vendor/nice-plug/PATCHES.md
 vendor/baseview      patched baseview (X11 frame pacing, app resize), see vendor/baseview/PATCHES.md
 vendor/iced_wgpu     patched iced_wgpu (frame timing, post-process pass for the zoom blur), see vendor/iced_wgpu/PATCHES.md
@@ -145,8 +145,27 @@ debug symbols, test patches and per-platform helper scripts (`.github/package/<p
 install, run the standalone, collect a report zip). Branch pushes: workflow artifacts. **Push to
 `main`: the rolling pre-release
 [nightly](https://github.com/FlmBus/script-fx/releases/tag/nightly)** (no login needed to
-download). Tags `v*`: a release. macOS builds are ad-hoc signed (not notarized, the install script
-removes the quarantine); Windows builds aren't code-signed.
+download). Tags `v*`: a release (see Releasing). macOS builds are ad-hoc signed (not notarized,
+the install script removes the quarantine); Windows builds aren't code-signed.
+
+## Releasing
+
+ScriptFX has one version for the whole workspace (`Cargo.toml`, `[workspace.package]`); the
+plugin reports it to the host. [`CHANGELOG.md`](CHANGELOG.md) says what changed in each version.
+Cut a version from a clean, up-to-date `main`:
+
+```sh
+cargo install git-cliff                # once: writes the changelog
+cargo xtask release minor --dry-run    # preview: the next version and its changelog section
+cargo xtask release minor              # or patch, major, or an exact version such as 0.3.0
+```
+
+It sets the version, adds the version's section to `CHANGELOG.md` (from the commit messages
+since the last version, grouped by type: `feat:`, `fix:`, `docs:` …, see `cliff.toml`; edit it
+afterwards if you like), commits `chore(release): vX.Y.Z`, tags `vX.Y.Z` and pushes both. The
+tag's CI run builds the release, with that changelog section as its notes; a tag that doesn't
+match the version fails CI before anything is built. `--yes` skips the question, `--no-push`
+stops after tagging.
 
 ## Patch model
 
