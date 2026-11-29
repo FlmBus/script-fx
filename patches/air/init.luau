@@ -44,6 +44,7 @@ local snapshots: { Snapshot } = {
 }
 return Patch.new("Air", {
   author = "FlmBus",
+  description = "Sparkle for dull vocals",
   chain = Chain.new { sparkle_mix, shelf, smooth, out },
   macros = macros,
   snapshots = snapshots,

@@ -14,7 +14,7 @@
 //!   all others are free and keep their own value (persisted with the host project).
 //! - `Chain.new { Blocks.<Type>.new(id, {...}), ... }`: the effect chain (see [`chain`]),
 //!   compiled to native DSP by the `dsp` crate. Lua never runs on the audio thread.
-//! - `Patch.new(name, { chain, macros, theme, author, surface })` is what `init.luau` returns;
+//! - `Patch.new(name, { chain, macros, theme, author, description, surface })` is what `init.luau` returns;
 //!   `surface` is the root component instance of the patch's own surface.
 
 use std::collections::{BTreeMap, HashSet};
@@ -664,6 +664,8 @@ impl Values {
 pub struct Patch {
     pub name: String,
     pub author: Option<String>,
+    /// One line for the library card: what the patch is for.
+    pub description: Option<String>,
     pub dir: PathBuf,
     pub params: Vec<ParamSpec>,
     pub macros: Vec<MacroSpec>,
@@ -700,6 +702,7 @@ impl Patch {
         Patch {
             name: String::new(),
             author: None,
+            description: None,
             dir: PathBuf::new(),
             params: Vec::new(),
             macros: Vec::new(),
@@ -727,6 +730,7 @@ impl Patch {
         let has_surface = !patch.get::<mlua::Value>("surface")?.is_nil();
         let name: String = root.get("name")?;
         let author: Option<String> = root.get("author")?;
+        let description: Option<String> = root.get("description")?;
         let params: Vec<ParamSpec> = opt_from_lua(lua, root.get("params")?)?;
         let macros: Vec<MacroSpec> = opt_from_lua(lua, root.get("macros")?)?;
         let theme: Theme = opt_from_lua(lua, root.get("theme")?)?;
@@ -745,7 +749,7 @@ impl Patch {
         let chain: Vec<BlockSpec> = opt_from_lua(lua, root.get("chain")?)?;
         let meters = chain::validate(&chain, &params)?;
         let snapshots: Vec<FactorySnapshot> = opt_from_lua(lua, root.get("snapshots")?)?;
-        Ok(Patch { name, author, dir, params, macros, modulations, modulators, assignments, chain, meters, theme, has_surface, snapshots })
+        Ok(Patch { name, author, description, dir, params, macros, modulations, modulators, assignments, chain, meters, theme, has_surface, snapshots })
     }
 
     pub fn macro_index(&self, id: &str) -> Option<usize> {
@@ -1241,6 +1245,19 @@ mod tests {
 
         return Patch.new("T", { chain = chain, macros = { character, drv }, theme = { colors = { accent = "#ff0000" } } })
     "##;
+
+    #[test]
+    fn description_is_one_short_line() {
+        let with = |d: &str| load(&format!("return Patch.new('T', {{ description = {d:?} }})"));
+        assert_eq!(with("Opens for its own drum").unwrap().description.as_deref(), Some("Opens for its own drum"));
+        assert_eq!(load("return Patch.new('T')").unwrap().description, None);
+        // Counted in characters, not bytes: 80 umlauts fit.
+        assert!(with(&"ä".repeat(80)).is_ok());
+        for bad in ["two\nlines", &"x".repeat(81)] {
+            let e = with(bad).err().expect(bad).to_string();
+            assert!(e.contains("description must be one line"), "{e}");
+        }
+    }
 
     #[test]
     fn builds_params_macros_and_chain() {
