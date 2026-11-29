@@ -177,12 +177,12 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    - Works: project save and reopen (values, routes, modulators, choices, snapshot); chat typing,
      selection, clipboard paste; PDC follows a latency change (a linear-phase toggle moves it by
      4352 samples = 91 ms at 48 kHz); the patches/hot-reload items that were tried.
-   - Track names: CLAP gets them; **VST3 in Reaper doesn't** (`IInfoListener::setChannelContextInfos`
-     is never called, also not on rename; logged since `80dc0a9`). **Bitwig Studio (Linux) passes
-     them to the VST3** (a capture named its track "Beep Boop"), so the wrapper is fine and it's
-     Reaper's choice. Use the CLAP in Reaper; a typed-in
-     name (multi-track Listen) covers hosts that send none. Reaper's own API
-     (`IReaperHostApplication`) could read it, Reaper only.
+   - Track names: reach the plugin in every case tried except one: **Reaper with the plugin run in a
+     separate process** (its bridge doesn't forward VST3 `IInfoListener::setChannelContextInfos`,
+     also not on rename). Reaper with "load plugin as: automatic" (in process) passes them to the
+     VST3; the CLAP gets them either way; Bitwig Studio (Linux) passes them to the VST3. The
+     wrapper logs each call (`vst3: setChannelContextInfos`, since `80dc0a9`). For bridged hosts a
+     typed-in name (planned with multi-track Listen) is the fallback.
    - Expected, noted: fast ‹ › clicks keep the outgoing content faded until they stop.
    - Not yet checked: pointer lock on Hyprland, light theme, two instances in a project, automation
      names in the controls sheet, Listen beyond one capture, the assistant in a host.
