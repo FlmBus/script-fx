@@ -44,7 +44,17 @@ static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
 
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// The frame clock's thread, so leaving idle doesn't have to wait out its long sleep.
-static CLOCK: std::sync::OnceLock<Thread> = std::sync::OnceLock::new();
+/// The newest window's: a reopened editor has a new clock thread (the old one ends with its
+/// window), and a clock that registered once and for all left every later window unwoken: it
+/// waited out [`BACKLOG_TIMEOUT`] on every frame, ~4 fps after the first reopen (2026-11-29).
+static CLOCK: std::sync::Mutex<Option<Thread>> = std::sync::Mutex::new(None);
+
+/// Wakes the frame clock, if there is one.
+fn unpark_clock() {
+    if let Some(clock) = &*CLOCK.lock().unwrap_or_else(|e| e.into_inner()) {
+        clock.unpark();
+    }
+}
 
 fn now_ms() -> u64 {
     EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -83,14 +93,14 @@ pub fn note_activity() {
     LAST_ACTIVITY.store(now_ms(), Ordering::Relaxed);
     // Coming out of idle, draw now instead of after up to a tenth of a second. While not idle the
     // clock is left alone, or input would push the frame rate past the limit the user set.
-    if was_idle && let Some(clock) = CLOCK.get() {
-        clock.unpark();
+    if was_idle {
+        unpark_clock();
     }
 }
 
 /// The frame clock announces itself here, then waits with [`wait`].
 pub fn register_clock() {
-    let _ = CLOCK.set(std::thread::current());
+    *CLOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
 }
 
 /// Frames on screen so far (the renderer reports each one, `diag::on_frame`).
@@ -103,9 +113,7 @@ const BACKLOG_TIMEOUT: Duration = Duration::from_millis(250);
 /// A frame reached the screen.
 pub fn note_presented() {
     PRESENTED.fetch_add(1, Ordering::Relaxed);
-    if let Some(clock) = CLOCK.get() {
-        clock.unpark();
-    }
+    unpark_clock();
 }
 
 pub fn presented() -> u64 {

@@ -24,3 +24,17 @@ Worth upstreaming. Whether a host re-reads names is host-specific: test per DAW.
 - One log line per call, with the track name and colour the host passed. CLAP instances in Reaper
   got the track name; VST3 instances never did (2026-11-29), and the log tells whether the host
   calls `IInfoListener::setChannelContextInfos` at all.
+
+## 3. CLAP: ask a host that stopped processing to run us again (`src/wrapper/clap/wrapper.rs`)
+
+- Reaper stops calling `process()` while the plugin is bypassed (diagnostics log: `audio: no
+  callbacks (stopped or bypassed)`). A GUI parameter change in CLAP waits in the output queue until
+  the next `process()` or `params.flush()`, and Reaper answered `request_flush` with neither: the
+  shell's bypass button could turn bypass on but not off (2026-11-29). VST3 doesn't have this
+  problem (its GUI changes go to the host directly).
+- `process()` records when it last ran. `queue_parameter_event` additionally calls
+  `host->request_process()` when there was no `process()` for 250 ms (`PROCESS_IDLE_MS`) or none
+  yet, and logs one line per value change (`… while the host isn't processing: requesting
+  process`), so a log shows whether the host ran us afterwards.
+- Untested in Reaper so far: if the bypass button still can't turn bypass off, the log line plus
+  the audio heartbeat say whether Reaper ignores `request_process` too.

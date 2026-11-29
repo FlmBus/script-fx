@@ -87,7 +87,7 @@ use std::mem;
 use std::num::NonZeroU32;
 use std::os::raw::c_char;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -110,6 +110,10 @@ use crate::wrapper::util::{clamp_input_event_timing, hash_param_id, process_wrap
 /// How many output parameter changes we can store in our output parameter change queue. Storing
 /// more than this many parameters at a time will cause changes to get lost.
 const OUTPUT_EVENT_QUEUE_CAPACITY: usize = 2048;
+
+/// PATCH(scriptfx): no `process()` call for this long means the host has stopped calling us
+/// (`Wrapper::queue_parameter_event`). Far longer than any buffer a host uses.
+const PROCESS_IDLE_MS: u64 = 250;
 
 /// Protect against OOM issues when loading malformed state.
 ///
@@ -148,6 +152,10 @@ pub struct Wrapper<P: ClapPlugin> {
     fallback_scale_factor: AtomicCell<Option<f64>>,
     is_activated: AtomicBool,
     is_processing: AtomicBool,
+    /// PATCH(scriptfx): when `process()` last ran, in ms since `created` (`u64::MAX`: never), so
+    /// a parameter change from the GUI can tell whether the host has stopped calling us.
+    created: Instant,
+    last_process_ms: AtomicU64,
     /// The current IO configuration, modified through the `clap_plugin_audio_ports_config`
     /// extension. Initialized to the plugin's first audio IO configuration.
     current_audio_io_layout: AtomicCell<AudioIOLayout>,
@@ -621,6 +629,8 @@ impl<P: ClapPlugin> Wrapper<P> {
 
             is_activated: AtomicBool::new(false),
             is_processing: AtomicBool::new(false),
+            created: Instant::now(),
+            last_process_ms: AtomicU64::new(u64::MAX),
             current_audio_io_layout: AtomicCell::new(
                 P::AUDIO_IO_LAYOUTS.first().copied().unwrap_or_default(),
             ),
@@ -888,6 +898,11 @@ impl<P: ClapPlugin> Wrapper<P> {
     /// Returns `false` if the parameter value queue was full and the update will not be sent to the
     /// host (it will still be set on the plugin either way).
     pub fn queue_parameter_event(&self, event: OutputParamEvent) -> bool {
+        // PATCH(scriptfx): for the log line below.
+        let set_value = match &event {
+            OutputParamEvent::SetValue { param_hash, .. } => Some(*param_hash),
+            _ => None,
+        };
         let result = self.output_parameter_events.push(event).is_ok();
 
         // Requesting a flush is fine even during audio processing. This avoids a race condition.
@@ -898,6 +913,20 @@ impl<P: ClapPlugin> Wrapper<P> {
             None => {
                 crate::nice_debug_assert_failure!("The host does not support parameters? What?")
             }
+        }
+
+        // PATCH(scriptfx): a host that has stopped calling `process()` (Reaper while the plugin
+        // is bypassed) may also not answer the flush request, so the change never reaches it:
+        // the GUI's bypass button could turn bypass on but not off. Ask it to run us again.
+        let last = self.last_process_ms.load(Ordering::Relaxed);
+        let now = self.created.elapsed().as_millis() as u64;
+        if last == u64::MAX || now.saturating_sub(last) > PROCESS_IDLE_MS {
+            if let Some(param_hash) = set_value {
+                crate::nice_log!(
+                    "GUI parameter change ({param_hash}) while the host isn't processing: requesting process"
+                );
+            }
+            unsafe_clap_call! { &*self.host_callback=>request_process(&*self.host_callback) };
         }
 
         result
@@ -1937,6 +1966,10 @@ impl<P: ClapPlugin> Wrapper<P> {
             process
         );
         let wrapper = unsafe { &*((*plugin).plugin_data as *const Self) };
+        // PATCH(scriptfx): see `queue_parameter_event`.
+        wrapper
+            .last_process_ms
+            .store(wrapper.created.elapsed().as_millis() as u64, Ordering::Relaxed);
 
         // Panic on allocations if the `assert_process_allocs` feature has been enabled, and make
         // sure that FTZ is set up correctly

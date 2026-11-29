@@ -87,11 +87,15 @@ impl EventLoop {
             .insert_source(request_receiver, |e, _, l| l.handle_main_thread_request(e))
             .map_err(|e| e.error)?;
 
+        // PATCH(scriptfx): frames from the start, `MapNotify` or not (`present.rs`).
+        let mut present_state = PresentState::new();
+        present_state.start_frame_timer(&loop_handle)?;
+
         Ok(Self {
             loop_signal: inner.get_signal(),
             loop_handle,
             handler: Handler::new(handler),
-            present_state: PresentState::new(),
+            present_state,
             sizing_state: SizingState::new(parent_id),
 
             drag_n_drop: DragNDropState::NoCurrentSession,
