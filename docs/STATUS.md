@@ -184,8 +184,10 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
      wrapper logs each call (`vst3: setChannelContextInfos`, since `80dc0a9`). For bridged hosts a
      typed-in name (planned with multi-track Listen) is the fallback.
    - Expected, noted: fast ‹ › clicks keep the outgoing content faded until they stop.
-   - Not yet checked: pointer lock on Hyprland, light theme, two instances in a project, automation
-     names in the controls sheet, Listen beyond one capture, the assistant in a host.
+   - Also checked and fine: pointer lock while dragging (Hyprland/XWayland), two instances in one
+     project, automation names and automation moving the knobs, the light theme, closing and
+     reopening the window repeatedly, an assistant turn with Undo. **Round complete.** Left for
+     other hosts: Studio One and Fender Studio (VST3 only), Windows and macOS.
 6. ~~**Snapshots**~~ built 2026-11-25 (see "Snapshots" above). Left: check the native file
    dialogs on Windows, macOS and in hosts; factory snapshots shipped with patches, if wanted.
 7. **Multi-track Listen** (the real feature, with the chat; all decided 2026-11-25, Flemming).
