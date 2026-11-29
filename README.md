@@ -1,4 +1,4 @@
-# ScriptFX sandbox
+# ScriptFX
 
 An effect plugin whose patches are **Luau scripts**: a patch *describes* its effect chain (native
 DSP blocks), its host-automatable macros, its theme and its own UI, and Rust does the DSP and

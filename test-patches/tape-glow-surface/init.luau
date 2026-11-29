@@ -16,7 +16,7 @@ local mix_macro = Macro.new("mix", "Mix"):drives(tape.params.mix)
 local output_macro = Macro.new("output", "Output"):drives(output.params.db, { from = -24, to = 12 })
 
 return Patch.new("Tape Glow (no panel)", {
-  author = "sandbox",
+  author = "FlmBus",
   chain = chain,
   macros = { character, mix_macro, output_macro },
   theme = { colors = { accent = "#ff8a3d", bg = "#17141c" }, fonts = { title = Font.new("fonts/PlayfairDisplay-SemiBoldItalic.ttf") } },

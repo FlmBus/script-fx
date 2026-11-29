@@ -170,7 +170,7 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    instances, HiDPI.
    **First round, Reaper (Linux, XWayland) and Carla, 2026-11-29** (Flemming):
    - Fixed on the way: Reaper loaded a stale "ScriptFX Shell Spike" bundle (an old test plugin;
-     the real one is still named "ScriptFX PoC (sandbox)"); the window at UI scale ≠ 100 % and live
+     the real one was still named "ScriptFX PoC (sandbox)"); the window at UI scale ≠ 100 % and live
      scale changes (cut off, bouncing sizes, Carla hanging: `vendor/nice-plug-iced` §1–2,
      `vendor/baseview` §3); the window can now be resized and the layout grows; resizing lagged
      (idle at 10 fps); later editor windows didn't know the track name.
@@ -240,6 +240,7 @@ Moved to [`GLOSSARY.md`](GLOSSARY.md): the terms used in code, UI and docs, the
 | Language | **Rust** | readable for a Go dev, compiler catches real-time mistakes (`assert_no_alloc`) |
 | Plugin framework | **nice-plug** (community continuation of nih-plug), vendored + patched (`vendor/nice-plug`, `vendor/nice-plug-core`) | nih-plug is in maintenance mode; nice-plug maintains the iced adapter. Before: nih-plug (vendored); clack + clap-wrapper lost its advantage once we went VST3-first |
 | Formats | **VST3 first** (CLAP built for free) | all 3 machines (Fender Studio/Win, Studio One 6/Mac, Reaper+Carla/Linux) speak VST3. No AU, no AAX |
+| Identity | **ScriptFX** by **FlmBus**; CLAP id `de.flmbus.scriptfx`, VST3 class id `FlmBusScriptFX01`, factory patches `author = "FlmBus"` (Flemming, 2026-11-29) | the PoC name and the `sandbox` vendor are gone; the ids are permanent (projects find the plugin by them), so projects saved with "ScriptFX PoC" don't load this one |
 | Platforms | Linux x86_64, Windows x86_64, macOS universal (arm64 + x86_64) | via GitHub Actions |
 | Blocks | **Building blocks for professional chains**: expose every parameter a device or engineer would set; continuous ones are Params; styles are presets of one versatile block where possible (Flemming, 2026-11-21) | patches (and the LLM) can only build what the blocks allow; see [`research/blocks.md`](research/blocks.md) |
 | Modulation amount | **One control**: the amount's sign is the direction (no separate invert); it is the size of the range for both polarities (bipolar swings ±amount/2) (Flemming, 2026-11-21) | one knob says everything; switching uni/bi doesn't change how far the knob moves |

@@ -192,7 +192,7 @@ local assignments: { ModAssignment } = {
 }
 
 return Patch.new("Kitchen Sink", {
-  author = "sandbox",
+  author = "FlmBus",
   chain = Chain.new(chain),
   macros = macros,
   modulators = modulators,

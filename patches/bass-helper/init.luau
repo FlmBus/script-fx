@@ -66,7 +66,7 @@ local drive = Macro.new("drive", "Drive", { default = 0.2 })
 local output_macro = Macro.new("output", "Output"):drives(out.params.db, { from = -24, to = 12 })
 
 return Patch.new("Bass Helper", {
-  author = "sandbox",
+  author = "FlmBus",
   chain  = chain,
   -- order = host automation slots
   macros = { transients, stabilize, drive, tone.boom, tone.boxy, tone.click, output_macro },

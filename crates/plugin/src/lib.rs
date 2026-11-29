@@ -1,4 +1,4 @@
-//! ScriptFX PoC plugin: 16 generic macro slots + a native DSP graph compiled from
+//! ScriptFX: 16 generic macro slots + a native DSP graph compiled from
 //! the patch's declarative `chain`. A Lua patch decides what the macros mean (and
 //! are called), which params they drive, the chain and how the surface looks.
 
@@ -528,9 +528,9 @@ impl Default for ScriptFx {
 }
 
 impl Plugin for ScriptFx {
-    const NAME: &'static str = "ScriptFX PoC";
-    const VENDOR: &'static str = "sandbox";
-    const URL: &'static str = "";
+    const NAME: &'static str = "ScriptFX";
+    const VENDOR: &'static str = "FlmBus";
+    const URL: &'static str = "https://github.com/FlmBus/script-fx";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -737,15 +737,17 @@ impl Plugin for ScriptFx {
 }
 
 impl ClapPlugin for ScriptFx {
-    const CLAP_ID: &'static str = "dev.sandbox.scriptfx-poc";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Lua-scripted effect patches (PoC)");
+    // Permanent: hosts find the plugin in projects by it (`flmbus.de`, reversed).
+    const CLAP_ID: &'static str = "de.flmbus.scriptfx";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Effect chains as code: build, mix and master with scripted blocks");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Stereo];
 }
 
 impl Vst3Plugin for ScriptFx {
-    const VST3_CLASS_ID: [u8; 16] = *b"ScriptFxPoC00001";
+    // Permanent, like the CLAP id.
+    const VST3_CLASS_ID: [u8; 16] = *b"FlmBusScriptFX01";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
         &[Vst3SubCategory::Fx, Vst3SubCategory::Dynamics];
 }

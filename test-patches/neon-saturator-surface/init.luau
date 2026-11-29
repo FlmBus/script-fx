@@ -20,7 +20,7 @@ local macros = {
 }
 
 return Patch.new("Neon Saturator (no panel)", {
-  author = "sandbox",
+  author = "FlmBus",
   chain = chain,
   macros = { macros.tape, macros.tube, macros.diode, macros.soft_clip },
   theme = { colors = { accent = "#ff6fbf", bg = "#0d0820" }, fonts = { title = Font.new("fonts/Orbitron-ExtraBold.ttf") } },
