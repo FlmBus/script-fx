@@ -101,3 +101,25 @@ fn lua_knows_the_panel_size() {
     assert_eq!(ui.get::<f32>("WIDTH").unwrap(), ui_components::WIDTH);
     assert_eq!(ui.get::<f32>("HEIGHT").unwrap(), ui_components::HEIGHT);
 }
+
+/// The Visualizer (a factory patch) renders without errors at rest and on hits, and its moving
+/// layers are soft: rasterised small (a few thousand pixels, not a full-surface image per frame).
+#[test]
+fn visualizer_renders_soft_layers() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/visualizer");
+    let mut ui = Ui::load(&dir).unwrap();
+    for (hit, time) in [(0.0, 0.0), (1.0, 0.5), (0.3, 1.0)] {
+        let bound = |_: &str| None;
+        let meter = move |m: &str| Some(if m.starts_with("meter.hit.") { hit } else { 0.8 });
+        let series = |_: &str| None;
+        ui.update(&Inputs { time, hover: None, active: None, bound: &bound, meter: &meter, series: &series }, 2.0);
+        assert!(ui.errors().is_empty(), "{:?}", ui.errors());
+        for l in ui.layers().iter().filter(|l| l.name != "Surface") {
+            if let Some(p) = l.pixmap {
+                assert!(p.width() * p.height() < 20_000, "{} is {}×{} px", l.name, p.width(), p.height());
+            }
+        }
+    }
+    let drawn: Vec<_> = ui.layers().iter().filter(|l| l.pixmap.is_some()).map(|l| l.name.clone()).collect();
+    assert!(drawn.iter().any(|n| n == "Thump") && drawn.iter().any(|n| n == "Flash"), "{drawn:?}");
+}

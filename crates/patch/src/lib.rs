@@ -426,7 +426,14 @@ pub enum Source {
     /// Meter of a chain block (index into [`Patch::meters`]), 0..1:
     /// compressors = gain reduction 0..24 dB; rider/transient = gain, 0.5 = unity.
     Block(usize),
+    /// The output's level in one of four bands (`dsp::bands::BANDS`), -60..0 dBFS as 0..1.
+    Band(usize),
+    /// A band's hit pulse 0..1 (jumps to the hit's strength, fades over 180 ms).
+    Hit(usize),
 }
+
+/// The band names in `Meters.LOW` … order, as in `meter.band.<name>` / `meter.hit.<name>`.
+pub const BANDS: [&str; 4] = ["low", "low_mid", "high_mid", "high"];
 
 /// The patch's design tokens (`theme` in `Patch.new`). `colors`, `fonts` and `images` are the
 /// patch's own names (fonts/images as paths relative to the patch folder); `library` overrides
@@ -504,6 +511,9 @@ pub struct Values {
     pub bases: Vec<f32>,
     pub meter_in: f32,
     pub meter_out: f32,
+    /// The output's four bands: levels (0..1 like the meters) and hit pulses 0..1.
+    pub bands: [f32; 4],
+    pub hits: [f32; 4],
     /// Block meters, index = [`Patch::meters`].
     pub blocks: Vec<f32>,
     /// Live unipolar `[0, 1]` outputs of Follow, LFO 1–3, Step (in [`ModulatorId::ALL`] order).
@@ -552,6 +562,8 @@ impl Values {
             Source::Param(i) => self.params.get(*i).copied().unwrap_or(0.0),
             Source::MeterIn => self.meter_in,
             Source::MeterOut => self.meter_out,
+            Source::Band(i) => self.bands[*i],
+            Source::Hit(i) => self.hits[*i],
             Source::Block(i) => self.blocks.get(*i).copied().unwrap_or(0.0),
         }
     }
@@ -649,6 +661,11 @@ impl Patch {
             Some(("param", id)) => Source::Param(self.param_index(id).ok_or_else(unknown)?),
             Some(("meter", "in")) => Source::MeterIn,
             Some(("meter", "out")) => Source::MeterOut,
+            Some(("meter", id)) if id.starts_with("band.") || id.starts_with("hit.") => {
+                let (kind, band) = id.split_once('.').unwrap();
+                let i = BANDS.iter().position(|b| *b == band).ok_or_else(unknown)?;
+                if kind == "band" { Source::Band(i) } else { Source::Hit(i) }
+            }
             Some(("meter", id)) => Source::Block(self.meters.iter().position(|m| m == id).ok_or_else(unknown)?),
             _ => return Err(unknown()),
         })
@@ -1062,6 +1079,9 @@ mod tests {
         assert_eq!(slope.parse_plain("40"), Some(36.0));
         assert_eq!(p.meters, vec!["c1", "r", "t"]);
         assert_eq!(p.resolve_source("meter.r").unwrap(), Source::Block(1));
+        assert_eq!(p.resolve_source("meter.band.low").unwrap(), Source::Band(0));
+        assert_eq!(p.resolve_source("meter.hit.high_mid").unwrap(), Source::Hit(2));
+        assert!(p.resolve_source("meter.band.sub").is_err());
         assert_eq!(p.resolve_source("param.d.amount").unwrap(), Source::Param(i("d.amount")));
         assert_eq!(p.chain.len(), 5);
         assert_eq!(p.theme.color("accent"), Some("#ff0000"));

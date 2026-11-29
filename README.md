@@ -23,7 +23,8 @@ crates/xtask         `cargo xtask bundle` (nice-plug-xtask), `cargo xtask releas
 vendor/nice-plug*    patched nice-plug (runtime parameter names), see vendor/nice-plug/PATCHES.md
 vendor/baseview      patched baseview (X11 frame pacing, app resize), see vendor/baseview/PATCHES.md
 vendor/iced_wgpu     patched iced_wgpu (frame timing, post-process pass for the zoom blur), see vendor/iced_wgpu/PATCHES.md
-patches/             factory patches: the standard library (docs/research/stdlib.md), being rebuilt
+patches/             factory patches: the standard library (docs/research/stdlib.md), being rebuilt; so far:
+                     visualizer (no effect: soft clouds, a thump on kicks, a flash on snares)
 test-patches/        test and UI fixture patches (the former factory set: tape-glow, clean-gain, bass-helper,
                      neon-saturator, junkyard-amp, kitchen-sink), shipped with the CI packages
 patches/.types       Luau type definitions (scriptfx.d.luau) → type checking + autocomplete; doubles as API spec for an LLM

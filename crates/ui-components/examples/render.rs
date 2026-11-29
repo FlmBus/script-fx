@@ -25,11 +25,13 @@ fn main() {
     let mut ui = Ui::load(&dir).unwrap_or_else(|e| panic!("{e}"));
     let load = t.elapsed();
     let bound = |b: &str| Some(Bound { value: *binds.get(b).unwrap_or(&0.5), display: format!("{:.1}", binds.get(b).unwrap_or(&0.5) * 10.0), locked: false });
-    let meter = |_: &str| Some(0.7);
+    // meter.<id>=value overrides a source (e.g. meter.hit.low=1); others read 0.7
+    let meter = |m: &str| Some(*binds.get(m).unwrap_or(&0.7));
+    let time = binds.get("time").copied().unwrap_or(0.3);
     let series = |_: &str| None;
     let mut hover = None;
     for pass in 0..2 {
-        let inputs = Inputs { time: 0.3, hover, active: hover, bound: &bound, meter: &meter, series: &series };
+        let inputs = Inputs { time, hover, active: hover, bound: &bound, meter: &meter, series: &series };
         ui.update(&inputs, scale);
         if pass == 0 {
             hover = hover_at.and_then(|(x, y)| ui.hit(x, y)).map(|h| h.id);
@@ -50,7 +52,10 @@ fn main() {
     let mut pm = Pixmap::new((ui_components::WIDTH * scale) as u32, (ui_components::HEIGHT * scale) as u32).unwrap();
     for l in ui.layers() {
         if let Some(p) = l.pixmap {
-            pm.draw_pixmap((l.rect.x * scale) as i32, (l.rect.y * scale) as i32, p.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+            // stretched to its box like the shell does (soft layers are rasterised small)
+            let (sx, sy) = (l.rect.w * scale / p.width() as f32, l.rect.h * scale / p.height() as f32);
+            let paint = PixmapPaint { quality: resvg::tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+            pm.draw_pixmap(0, 0, p.as_ref(), &paint, Transform::from_row(sx, 0.0, 0.0, sy, l.rect.x * scale, l.rect.y * scale), None);
         }
     }
     pm.save_png(&out).unwrap();

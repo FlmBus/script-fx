@@ -769,8 +769,13 @@ function Patch.new(name, o)
 end
 
 ---------------------------------------------------------------- Meters
--- The plugin's own input/output level, usable as a component `source`.
+-- The plugin's own input/output level, and its output watched in four bands (levels and hit
+-- pulses), usable as a component `source`.
 local Meters = { IN = { __ref = "meter.in" }, OUT = { __ref = "meter.out" } }
+for _, b in { { "LOW", "low" }, { "LOW_MID", "low_mid" }, { "HIGH_MID", "high_mid" }, { "HIGH", "high" } } do
+  Meters[b[1]] = { __ref = "meter.band." .. b[2] }
+  Meters[b[1] .. "_HIT"] = { __ref = "meter.hit." .. b[2] }
+end
 
 _G.Macro, _G.Chain, _G.Blocks, _G.Patch, _G.Meters = Macro, Chain, Blocks, Patch, Meters
 -- The old API, with directions (patches from before block params).

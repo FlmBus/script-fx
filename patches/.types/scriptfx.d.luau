@@ -445,7 +445,15 @@ declare Blocks: {
   Parallel: { new: (id: string, o: { branches: { Chain }, mix: Setting?, oversampling: number? }) -> ParallelBlock },
 }
 
-declare Meters: { IN: LevelMeter, OUT: LevelMeter }
+-- The plugin's input and output level, and the output watched in four bands (it only listens):
+-- LOW < 150 Hz, LOW_MID 150–1000, HIGH_MID 1000–5000, HIGH > 5000. A band's level is -60..0 dBFS
+-- as 0..1 (like IN/OUT); its _HIT is a pulse: 0, jumping to 0.5..1 (how big the jump was) when the
+-- band suddenly gets louder (a kick in LOW, a snare or clap in HIGH_MID), fading over 180 ms.
+declare Meters: {
+  IN: LevelMeter, OUT: LevelMeter,
+  LOW: LevelMeter, LOW_MID: LevelMeter, HIGH_MID: LevelMeter, HIGH: LevelMeter,
+  LOW_HIT: LevelMeter, LOW_MID_HIT: LevelMeter, HIGH_MID_HIT: LevelMeter, HIGH_HIT: LevelMeter,
+}
 
 -- A font file from the patch folder: .ttf/.otf, .svg (SVG 1.1 `<font>`: glyphs as paths or shapes,
 -- drawn in `currentColor`) or .fnt (BMFont image font + PNG atlas).
@@ -505,7 +513,7 @@ export type Part = string | ComponentInstance | { Part }
 
 -- What a component reads (the shell feeds the values in):
 export type Bindable = Macro | Param           -- bind: p.value 0..1, p.display, p.locked (a macro-driven param drags its macro)
-export type Source = MeteredBlock | LevelMeter -- source: p.level 0..1 (compressors, limiter, de-esser, dynamic EQ, gate: gain reduction 0..24 dB; rider/transient: gain, 0.5 = unity ±12 dB; in/out and Meter: -60..0 dBFS)
+export type Source = MeteredBlock | LevelMeter -- source: p.level 0..1 (compressors, limiter, de-esser, dynamic EQ, gate: gain reduction 0..24 dB; rider/transient: gain, 0.5 = unity ±12 dB; in/out, bands and Meter: -60..0 dBFS; band hits: a 0..1 pulse)
 
 -- Props every instance accepts, besides the component's own.
 export type Common = {
@@ -516,6 +524,7 @@ export type Common = {
   source: Source?,
   series: string?,                             -- p.series (number list), e.g. "spectrum"
   animated: boolean?,                          -- re-render every frame (p.time)
+  soft: number?,                               -- blur the whole component by this radius (cheap: see Component.define)
   theme: any,                                  -- inherited by children as p.theme
 }
 
@@ -548,6 +557,11 @@ declare Component: {
     kind: ("knob" | "button")?,
     size: { number }?,                         -- { w, h }
     animated: boolean?,
+    -- soft = blur radius (logical units) for the whole component: it is drawn small, blurred
+    -- (Kawase) and stretched back up by the GPU. Far cheaper than SVG.blur for big, moving glows
+    -- and backgrounds (the cost doesn't grow with the radius; it shrinks). Fine detail is lost:
+    -- keep sharp things in other components.
+    soft: number?,
     on_click: ((state: { [string]: any }, props: P) -> ())?,
     render: (p: Props<P>) -> Part,
   }) -> Component<P>,

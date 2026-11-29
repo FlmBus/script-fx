@@ -413,6 +413,7 @@ pub fn install() {
 
 /// Every presented frame, on the thread that rendered it.
 fn on_frame(f: Frame) {
+    crate::shell::quality::note_presented();
     if f.index == 1 {
         report_gpu();
     }

@@ -62,7 +62,7 @@ mod press;
 mod session;
 mod settings;
 mod sheet;
-mod quality;
+pub(crate) mod quality;
 mod slide;
 mod stage;
 mod default_surface;
@@ -1653,13 +1653,16 @@ fn frames() -> impl Stream<Item = Instant> {
     std::thread::spawn(move || {
         let forced = std::env::var("SCRIPTFX_FRAME_US").ok().and_then(|v| v.parse().ok());
         quality::register_clock();
+        let (mut tick, mut shown) = (Instant::now(), quality::presented());
         loop {
             match forced {
                 Some(us) => std::thread::sleep(Duration::from_micros(us)),
-                // Waits out the frame, or less when the editor is woken from idle.
-                None => quality::wait(),
+                // Waits out the frame (less when the editor is woken from idle), and for the last
+                // tick's frame to be on screen.
+                None => quality::wait(tick, shown),
             }
-            if let Err(e) = tx.try_send(Instant::now()) {
+            (tick, shown) = (Instant::now(), quality::presented());
+            if let Err(e) = tx.try_send(tick) {
                 if e.is_disconnected() {
                     break;
                 }

@@ -121,6 +121,8 @@ impl Surface {
             match patch.resolve_source(m).ok()? {
                 Source::MeterIn => Some(values.meter_in),
                 Source::MeterOut => Some(values.meter_out),
+                Source::Band(i) => Some(values.bands[i]),
+                Source::Hit(i) => Some(values.hits[i]),
                 Source::Block(i) => values.blocks.get(i).copied(),
                 _ => None,
             }

@@ -524,6 +524,10 @@ impl Session {
         let level = |g: f32| ((util::gain_to_db(g) + 60.0) / 60.0).clamp(0.0, 1.0);
         self.values.meter_in = level(shared.meter_in.load(std::sync::atomic::Ordering::Relaxed));
         self.values.meter_out = level(shared.meter_out.load(std::sync::atomic::Ordering::Relaxed));
+        for i in 0..4 {
+            self.values.bands[i] = level(shared.band_levels[i].load(std::sync::atomic::Ordering::Relaxed));
+            self.values.hits[i] = shared.band_hits[i].load(std::sync::atomic::Ordering::Relaxed);
+        }
         shared.block_meters(&mut self.values.blocks);
         self.values.tempo = shared.tempo.load(std::sync::atomic::Ordering::Relaxed);
         // Low quality (or `SCRIPTFX_DIAG_STILL`) freezes the clock: animated components stop

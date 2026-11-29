@@ -26,6 +26,7 @@ use std::time::Instant;
 use mlua::{Function, Lua, Table, Value};
 
 pub mod glyph_font;
+mod soft;
 use resvg::usvg::{ImageHrefResolver, fontdb};
 use resvg::{tiny_skia, usvg};
 
@@ -165,6 +166,8 @@ struct Node {
     source: Option<String>,
     series: Option<String>,
     animated: bool,
+    /// Blur radius (logical units) for the whole layer: rasterised small + Kawase (`soft.rs`).
+    soft: f32,
     local: Rect,
     abs: Rect,
     input_fp: Option<u64>,
@@ -299,6 +302,7 @@ impl Ui {
             source: None,
             series: None,
             animated: false,
+            soft: 0.0,
             local: Rect::default(),
             abs: Rect::default(),
             input_fp: None,
@@ -333,6 +337,10 @@ impl Ui {
         n.series = props.get::<Option<String>>("series").ok().flatten();
         n.animated = n.def.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false)
             || props.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false);
+        n.soft = props.get::<Option<f32>>("soft").ok().flatten()
+            .or(n.def.get::<Option<f32>>("soft").ok().flatten())
+            .unwrap_or(0.0)
+            .clamp(0.0, 200.0);
         n.props = props;
     }
 
@@ -546,10 +554,18 @@ impl Ui {
         // runaway component from producing a huge layer. Hit testing stays the component box.
         // Never past the surface's own edges, though: a full-size background with blur or shadow
         // filters (Junkyard) would otherwise smear outside the panel, over the shell.
+        // A soft layer spreads by its radius (and twice that, for the blur to fade out), and is
+        // rasterised at a small scale (`soft::raster_scale`).
         const OVERFLOW: f32 = 32.0;
-        let (left, top) = ((-OVERFLOW).max(-n.abs.x), (-OVERFLOW).max(-n.abs.y));
-        let (right, bottom) = ((w + OVERFLOW).min(WIDTH - n.abs.x), (h + OVERFLOW).min(HEIGHT - n.abs.y));
-        let bbox = tree.root().abs_layer_bounding_box();
+        let spread = 2.0 * n.soft;
+        let overflow = OVERFLOW.max(spread);
+        let full_scale = scale;
+        let scale = if n.soft > 0.0 { soft::raster_scale(n.soft, scale) } else { scale };
+        let (left, top) = ((-overflow).max(-n.abs.x), (-overflow).max(-n.abs.y));
+        let (right, bottom) = ((w + overflow).min(WIDTH - n.abs.x), (h + overflow).min(HEIGHT - n.abs.y));
+        let bbox = tree.root().abs_layer_bounding_box().map(|b| {
+            tiny_skia::NonZeroRect::from_ltrb(b.left() - spread, b.top() - spread, b.right() + spread, b.bottom() + spread).unwrap_or(b)
+        });
         let (cx0, cy0, cx1, cy1) = match bbox {
             Some(b) => (
                 ((b.left().max(left) * scale).floor() / scale),
@@ -580,6 +596,9 @@ impl Ui {
             tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, -cx0 * scale, -cy0 * scale),
             &mut pm.as_mut(),
         );
+        if n.soft > 0.0 {
+            soft::kawase(&mut pm);
+        }
         let t2 = Instant::now();
         self.stats.parse_us += (t1 - t0).as_secs_f32() * 1e6;
         self.stats.raster_us += (t2 - t1).as_secs_f32() * 1e6;
@@ -587,7 +606,7 @@ impl Ui {
         self.stats.raster_px += (pw * ph) as usize;
         n.raster_us = (t2 - t0).as_secs_f32() * 1e6;
         n.pixmap = Some(pm);
-        n.raster_scale = scale;
+        n.raster_scale = full_scale;
         n.changed = true;
     }
 

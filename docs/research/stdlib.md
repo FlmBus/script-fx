@@ -152,26 +152,48 @@ Chains are sketches; values are starting points to tune by ear.
   analysis, so the AI can set it after a Listen.
 
 ### Visualizer
-- A patch with no blocks and no params: the chain is empty (the audio passes through untouched,
-  zero latency), the surface draws the audio.
-- Styles, picked by a **Style** macro (and the surface's own buttons): **Spectrum** (smooth
-  bars or a filled curve with slow peaks), **Scope** (the waveform, triggered so it stands still),
-  **Stereo** (vectorscope / goniometer with correlation), **Bloom** (an abstract one: rings and
-  glow driven by level and the low/mid/high balance).
-- In the patch's theme; a second macro **Motion** (how fast it reacts) maybe.
-- Later: the same surface (or a chosen style) replaces passive mode's plain card, showing what
-  that track is playing.
-- Needs:
-  - **Live audio data for surfaces**: today a surface only gets in/out peak levels
-    (`series` is wired but the shell feeds nothing). Needed: a spectrum (e.g. 64–128 bands, log
-    spaced), a short waveform window, stereo samples or a correlation value, band levels; computed
-    off the audio thread from a ring buffer the audio thread fills.
-  - **A macro with no targets** (the Style switch): today a macro must drive at least one param,
-    so either allow "the surface reads it" macros, or a choice macro type.
-  - **Cheap drawing for full-surface animation**: every patch component is re-rasterised as SVG
-    each frame when animated; a 60 fps full-surface display may need a faster path (fewer, smaller
-    layers; or native drawing for plots). Measure first (`SCRIPTFX_DEV_STATS=1`).
-  - Respect Graphics → Low (animation frozen) and the frame-rate limiter.
+**First version built 2026-11-29** (`patches/visualizer`): no blocks, no params, no macros; the
+chain is empty (the audio passes untouched, no latency). The surface, back to front:
+- **Clouds**: one soft colour cloud per band (lows warm → highs cool), drifting slowly; size and
+  brightness follow the band's level.
+- **Thump** (the pump): a soft ring bursts out of the middle on every hit in the lows.
+- **Flash**: the surface lights up from the top on every hit in the high mids, fading in 180 ms.
+
+What it took (all usable by any patch surface):
+- **Band levels and hit pulses** (`dsp/src/bands.rs`): the plugin watches its output in four
+  bands (< 150 Hz, 150–1000, 1000–5000, > 5000) on the audio thread, allocation-free: a level per
+  band and a **hit** pulse when a band suddenly gets louder (a fast follower rising 6 dB over a
+  slow one, above −50 dBFS, confirmed 10 ms later only if the band is within 24 dB of the loudest
+  band then — at a kick's first millisecond its attack is all mids). The pulse jumps to 0.5..1
+  and fades over 180 ms, so a hit between two frames is still seen. In Luau: `Meters.LOW`,
+  `LOW_MID`, `HIGH_MID`, `HIGH` and `Meters.LOW_HIT` … as a component `source`. Tested with
+  synthetic kicks, snares, a held note and four on the floor.
+- **Soft components** (`soft = radius`, `ui-components/src/soft.rs`): the component is
+  rasterised small (so its blur radius is 4 px there), blurred with four Kawase passes on the CPU
+  and stretched back up by the GPU (linear filtering smooths it further). Measured
+  (`cargo run --release -p ui-components --example blur_bench`, three moving blobs over the whole
+  surface, 120 frames):
+
+  | blur | ms/frame at 1× / 2× | uploaded per frame |
+  |---|---|---|
+  | `SVG.blur` (Gaussian, full res), r 20 | 3.0 / 11.1 | 917 / 3664 kB |
+  | `soft`, r 20 | 1.3 / 1.3 | 46 kB |
+  | `SVG.blur`, r 60 | 2.9 / 10.8 | 917 / 3664 kB |
+  | `soft`, r 60 | 0.27 / 0.27 | 6 kB |
+
+  The soft cost doesn't grow with the window's scale and shrinks as the radius grows; the upload
+  (what hurt on the Windows and macOS machines) shrinks 20–600×. On the GPU instead (a Kawase
+  pass in `iced_wgpu`) would be cheaper still, but needs a per-layer render target the renderer
+  doesn't have; not needed at these numbers.
+- In the standalone (release, Xvfb + software Vulkan, a drum loop as input): the surface costs
+  ~3.5 ms per frame, the images ~1 MiB/s.
+
+Next for it:
+- **Styles**, picked by a **Style** macro: Spectrum, Scope (waveform), Stereo (vectorscope), the
+  current one as "Bloom". Needs a macro that drives nothing (the surface reads it; today a macro
+  must drive a param) or a choice macro, and for the other styles live data beyond levels: a
+  spectrum, a waveform window, stereo samples (`series` is wired but the shell feeds nothing).
+- **Passive mode** shows it instead of the plain card.
 
 ## What it needs (the roadmap the set pulls in)
 
@@ -179,7 +201,7 @@ Chains are sketches; values are starting points to tune by ear.
 |---|---|
 | **Factory snapshots** (shipped in the patch folder, listed with the user's) | all of them |
 | **Library with groups and a one-line description** (`Patch.new` has no description today) | all of them |
-| Live surface data: spectrum, waveform, stereo, band levels | Visualizer, Master, Tamer, passive mode |
+| Live surface data: spectrum, waveform, stereo (band levels and hits: built 2026-11-29) | Visualizer, Master, Tamer, passive mode |
 | Macros that drive nothing (read by the surface) or choice macros | Visualizer, Tape Machine, In Key |
 | Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
 | Reverb algorithms: plate, spring | Room / Plate / Spring |
@@ -193,7 +215,8 @@ Chains are sketches; values are starting points to tune by ear.
 1. **Factory snapshots + library descriptions/groups** — everything depends on them.
 2. Patches that need nothing new: **Air, Bleed Gate, Tamer, Bus Glue, Vocal Chain, Throw
    Delay**. Each with its tests; the old factory patches move to `test-patches/`.
-3. **Visualizer**: live surface data, the target-less macro, a render-cost check.
+3. **Visualizer**: first version built (band levels + hits, soft components); next its styles
+   (the target-less macro, spectrum / waveform / stereo data).
 4. **Tape Machine** (Noise), **Room / Plate / Spring** (plate + spring algorithms).
 5. **Master** (meters, true peak, auto-gain), **In Key** (resonator params, key detection).
 6. Passive mode shows the Visualizer.

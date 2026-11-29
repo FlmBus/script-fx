@@ -173,6 +173,9 @@ struct Live {
 pub struct Shared {
     pub meter_in: AtomicF32,
     pub meter_out: AtomicF32,
+    /// The output watched in four bands (`dsp::bands`): levels (linear peak) and hit pulses 0..1.
+    pub band_levels: [AtomicF32; 4],
+    pub band_hits: [AtomicF32; 4],
     sample_rate: AtomicF32,
     /// The host's tempo, BPM (for the displays' time axes).
     pub tempo: AtomicF32,
@@ -475,6 +478,8 @@ pub struct ScriptFx {
     graph_rx: rtrb::Consumer<Box<Graph>>,
     garbage_tx: rtrb::Producer<Box<Graph>>,
     peak_decay: f32,
+    /// Watches the output for patch surfaces (band levels, hits); never changes the audio.
+    bands: dsp::bands::BandWatch,
     /// Dev aid: `SCRIPTFX_TEST_INPUT=file.wav` replaces the input with this (looped).
     test_input: Option<(Vec<Frame>, usize)>,
     /// Bypass: the input's recent frames (a ring, `BYPASS_DELAY` long), to delay the dry signal by
@@ -505,6 +510,8 @@ impl Default for ScriptFx {
                 tempo: AtomicF32::new(120.0),
                 meter_in: AtomicF32::new(0.0),
                 meter_out: AtomicF32::new(0.0),
+                band_levels: std::array::from_fn(|_| AtomicF32::new(0.0)),
+                band_hits: std::array::from_fn(|_| AtomicF32::new(0.0)),
                 sample_rate: AtomicF32::new(48_000.0),
                 graph_tx: Mutex::new(graph_tx),
                 garbage_rx: Mutex::new(garbage_rx),
@@ -519,6 +526,7 @@ impl Default for ScriptFx {
             graph_rx,
             garbage_tx,
             peak_decay: 0.999,
+            bands: dsp::bands::BandWatch::new(48_000.0),
             test_input: None,
             dry: vec![[0.0; 2]; BYPASS_DELAY],
             dry_pos: 0,
@@ -587,6 +595,7 @@ impl Plugin for ScriptFx {
             }
         }
         self.peak_decay = 0.25f32.powf((sr * PEAK_DECAY_MS / 1000.0).recip());
+        self.bands.set_sample_rate(sr);
         // Not the audio thread: safe to load Lua and build the graph here, so audio
         // and host names are right even when the editor is never opened.
         while self.graph_rx.pop().is_ok() {} // drop graphs built for an old sample rate
@@ -721,6 +730,7 @@ impl Plugin for ScriptFx {
                     }
                 }
             }
+            self.bands.process(&frames[..n]);
             let d = decay_per_block(n, self.peak_decay);
             peak_in *= d;
             peak_out *= d;
@@ -728,6 +738,12 @@ impl Plugin for ScriptFx {
 
         self.shared.meter_in.store(peak_in, Ordering::Relaxed);
         self.shared.meter_out.store(peak_out, Ordering::Relaxed);
+        for (a, v) in self.shared.band_levels.iter().zip(self.bands.levels()) {
+            a.store(v, Ordering::Relaxed);
+        }
+        for (a, v) in self.shared.band_hits.iter().zip(self.bands.hits()) {
+            a.store(v, Ordering::Relaxed);
+        }
         // Timing against the buffer's real-time budget (diagnostics builds report it).
         let sr = self.shared.sample_rate().max(1.0);
         let budget = std::time::Duration::from_secs_f64(buffer.samples() as f64 / sr as f64);

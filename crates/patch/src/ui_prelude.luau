@@ -191,7 +191,7 @@ function Component.define(def)
     end
     if source ~= nil and not (type(source) == "table" and type(source.__ref) == "string"
                               and source.__ref:sub(1, 6) == "meter.") then
-      error(string.format("%s.new: 'source' must be a metered block (compressor, rider, transient) or Meters.IN / Meters.OUT", name), 2)
+      error(string.format("%s.new: 'source' must be a metered block (compressor, rider, transient) or one of Meters (IN, OUT, LOW, LOW_HIT, …)", name), 2)
     end
     return { __component = def, props = props or {} }
   end
