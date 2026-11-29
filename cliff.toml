@@ -1,0 +1,57 @@
+# git-cliff (https://git-cliff.org): writes CHANGELOG.md from the commit messages.
+# `cargo xtask release` runs it; see README, "Releasing".
+#
+# Commits follow conventional commits (`feat(scope): …`, `fix: …`, `docs: …`, `!` = breaking);
+# each type becomes a section. Older commits without a type go under "Other".
+
+[changelog]
+header = """
+# Changelog
+
+What changed in each version of ScriptFX, newest first. `cargo xtask release` writes each
+version's section from the commit messages; edit it as you like afterwards, later releases
+only add sections on top.\n
+"""
+body = """
+{% if version %}\
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+## [Unreleased]
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}:** {{ commit.message | split(pat="\n") | first | trim }}\
+{% else %}{{ commit.message | split(pat="\n") | first | trim }}{% endif %}\
+{% if commit.breaking %} (**breaking**){% endif %} \
+([{{ commit.id | truncate(length=7, end="") }}](https://github.com/FlmBus/script-fx/commit/{{ commit.id }}))\
+{% endfor %}
+{% endfor %}\n
+"""
+footer = ""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+split_commits = false
+protect_breaking_commits = false
+filter_commits = false
+# The group names' comments only sort the sections; they don't show.
+commit_parsers = [
+  { message = "^chore\\(release\\)", skip = true },
+  { message = "^Merge ", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Added" },
+  { message = "^fix", group = "<!-- 1 -->Fixed" },
+  { message = "^perf", group = "<!-- 2 -->Faster" },
+  { message = "^refactor", group = "<!-- 3 -->Changed inside" },
+  { message = "^docs", group = "<!-- 4 -->Documentation" },
+  { message = "^(build|ci)", group = "<!-- 5 -->Build and CI" },
+  { message = "^test", group = "<!-- 6 -->Tests" },
+  { message = "^style", skip = true },
+  { message = ".*", group = "<!-- 7 -->Other" },
+]
+# Only version tags; the rolling `nightly` tag isn't a version.
+tag_pattern = "v[0-9].*"
+topo_order = false
+sort_commits = "oldest"
