@@ -38,9 +38,18 @@ local macros = {
   Macro.new("output", "Output", { default = 0.5 }):drives(out.params.db, { from = -12, to = 12 }),
 }
 
+-- Styles: where each macro sits for a kind of vocal.
+local snapshots: { Snapshot } = {
+  { name = "Pop lead",      macros = { cleanup = 0.4,  deess = 0.55, even = 0.6,  body = 0.5,  presence = 0.6,  air = 0.45, warmth = 0.2 } },
+  { name = "Rap",           macros = { cleanup = 0.45, deess = 0.45, even = 0.7,  body = 0.55, presence = 0.65, air = 0.3,  warmth = 0.3 } },
+  { name = "Ballad",        macros = { cleanup = 0.35, deess = 0.5,  even = 0.45, body = 0.6,  presence = 0.45, air = 0.4,  warmth = 0.15 } },
+  { name = "Backing stack", macros = { cleanup = 0.6,  deess = 0.65, even = 0.7,  body = 0.35, presence = 0.45, air = 0.5,  warmth = 0.1 } },
+  { name = "Podcast",       macros = { cleanup = 0.5,  deess = 0.45, even = 0.65, body = 0.55, presence = 0.55, air = 0.15, warmth = 0.1 } },
+}
 return Patch.new("Vocal Chain", {
   author = "FlmBus",
   chain = Chain.new { cleanup, mud, deess, opto, fet, body, presence, air, warmth, out },
   macros = macros,
+  snapshots = snapshots,
   theme = { colors = { accent = "#ff8fa3", bg = "#1a1014", ink = "#ffeef1" } },
 })

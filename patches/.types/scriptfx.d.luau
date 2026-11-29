@@ -505,11 +505,17 @@ export type ModAssignment = {
   bypass: boolean?,
 }
 
+-- A snapshot the patch ships (a style, listed after Init, read-only): macro positions 0..1 by
+-- macro id, and for what no macro reaches, knob values by Param (a number, true/false for a
+-- switch, an option name for a choice, a note length like "1/8" for a timed knob). Anything not
+-- named stays at the patch's default.
+export type Snapshot = { name: string, macros: { [string]: number }?, params: { [Param]: number | boolean | string }? }
+
 declare Patch: {
   -- macros: order = host automation slots 1..16; surface: the patch surface's root instance
   new: (name: string, o: { author: string?, chain: Chain?, macros: { Macro }?,
                            modulators: { ModulatorConfig }?, assignments: { ModAssignment }?,
-                           theme: Theme?, surface: ComponentInstance? }?) -> Patch,
+                           theme: Theme?, surface: ComponentInstance?, snapshots: { Snapshot }? }?) -> Patch,
 }
 
 ---------------------------------------------------------------- UI

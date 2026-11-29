@@ -271,6 +271,34 @@ fn throw_delay_time_steps_through_note_lengths() {
 // ---------------------------------------------------------------- all of them
 
 #[test]
+fn every_factory_snapshot_loads_and_differs_from_init() {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay"] {
+        let p = load(name);
+        assert!(p.snapshots.len() >= 3, "{name}: {} snapshots", p.snapshots.len());
+        let x = noise(-14.0, 0.5);
+        for snap in &p.snapshots {
+            // the snapshot's macros, and its knob values as the free values
+            let set: Vec<(&str, f32)> = snap.macros.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+            let mut free = p.default_param_values();
+            for (id, v) in &snap.params {
+                free[p.param_index(id).unwrap_or_else(|| panic!("{name}/{}: no param {id}", snap.name))] = *v;
+            }
+            let mut g = Graph::build(&p, SR, &free);
+            g.set_transport(Some(120.0), None);
+            let mut y = x.clone();
+            y.extend(std::iter::repeat_n([0.0; 2], g.latency()));
+            g.process_all(&macros(&p, &set), &mut y);
+            y.drain(..g.latency());
+            assert!(y.iter().all(|f| f[0].is_finite() && f[0].abs() < 4.0), "{name}/{}: blew up", snap.name);
+            // it changes something: a macro off its default, or a knob off its start
+            let moved = snap.macros.iter().any(|(id, v)| (p.macro_default(p.macro_index(id).unwrap()) - v).abs() > 0.01)
+                || snap.params.iter().any(|(id, v)| (p.params[p.param_index(id).unwrap()].default_plain() - v).abs() > 1e-3);
+            assert!(moved, "{name}/{}: the same as Init", snap.name);
+        }
+    }
+}
+
+#[test]
 fn every_factory_patch_is_quiet_on_silence_and_finite_on_noise() {
     for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "visualizer"] {
         let p = load(name);

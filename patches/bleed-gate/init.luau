@@ -34,9 +34,19 @@ local macros = {
   Macro.new("output", "Output", { default = 0.5 }):drives(out.params.db, { from = -12, to = 12 }),
 }
 
+-- Styles. Tune: 0 = kick (40–160 Hz), 0.25 = toms, 0.5 = snare body (200–800 Hz).
+local snapshots: { Snapshot } = {
+  { name = "Snare",    macros = { tune = 0.5,  threshold = 0.5,  tightness = 0.45, range = 0.45 } },
+  { name = "Toms",     macros = { tune = 0.25, threshold = 0.45, tightness = 0.25, range = 0.5 } },
+  { name = "Kick in",  macros = { tune = 0.05, threshold = 0.55, tightness = 0.55, range = 0.55 } },
+  -- a gentle expander: the room breathes instead of switching
+  { name = "Room mic", macros = { tune = 0.3,  threshold = 0.35, tightness = 0.15, range = 0.15 },
+    params = { [gate.params.ratio] = 2 } },
+}
 return Patch.new("Bleed Gate", {
   author = "FlmBus",
   chain = Chain.new { gate, out },
   macros = macros,
+  snapshots = snapshots,
   theme = { colors = { accent = "#7cf29a", bg = "#0f1612", ink = "#e6f7ea" } },
 })

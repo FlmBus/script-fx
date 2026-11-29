@@ -51,9 +51,17 @@ for i, eq in eqs do
 end
 local output = Macro.new("output", "Output", { default = 0.5 }):drives(out.params.db, { from = -12, to = 12 })
 
+-- Styles. Focus: 0 = 0.5–2 kHz (boxy), 2/3 = 2–8 kHz (harsh), 1 = 4–16 kHz (cymbals, fizz).
+local snapshots: { Snapshot } = {
+  { name = "Harsh vocal", macros = { depth = 0.5,  sensitivity = 0.5,  focus = 2 / 3, sharpness = 0.5,  speed = 0.55 } },
+  { name = "Cymbals",     macros = { depth = 0.45, sensitivity = 0.45, focus = 1,     sharpness = 0.55, speed = 0.65 } },
+  { name = "Guitar fizz", macros = { depth = 0.45, sensitivity = 0.5,  focus = 0.86,  sharpness = 0.45, speed = 0.5 } },
+  { name = "Boxy",        macros = { depth = 0.45, sensitivity = 0.45, focus = 0,     sharpness = 0.35, speed = 0.4 } },
+}
 return Patch.new("Tamer", {
   author = "FlmBus",
   chain = chain,
   macros = { depth, sensitivity, focus, sharpness, speed, output },
+  snapshots = snapshots,
   theme = { colors = { accent = "#ffb86b", bg = "#1a1410", ink = "#fff1e3" } },
 })

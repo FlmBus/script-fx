@@ -35,9 +35,17 @@ local macros = {
   Macro.new("output", "Output", { default = 0.5 }):drives(out.params.db, { from = -12, to = 12 }),
 }
 
+-- Styles: macro positions (0..1); what a style doesn't name stays at the patch's default.
+local snapshots: { Snapshot } = {
+  { name = "Vocal",     macros = { air = 0.45, sparkle = 0.35, focus = 0.55, smooth = 0.35 } },
+  { name = "Overheads", macros = { air = 0.4,  sparkle = 0.2,  focus = 0.75, smooth = 0.15 } },
+  { name = "Acoustic",  macros = { air = 0.35, sparkle = 0.4,  focus = 0.4,  smooth = 0.2 } },
+  { name = "Mix bus",   macros = { air = 0.25, sparkle = 0.12, focus = 0.7,  smooth = 0.1 } },
+}
 return Patch.new("Air", {
   author = "FlmBus",
   chain = Chain.new { sparkle_mix, shelf, smooth, out },
   macros = macros,
+  snapshots = snapshots,
   theme = { colors = { accent = "#9be7ff", bg = "#0e1722", ink = "#e9f6ff" } },
 })

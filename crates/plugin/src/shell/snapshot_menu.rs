@@ -62,20 +62,22 @@ impl Menu {
         Self { mode: Mode::Name { purpose, text }, error: None }
     }
 
-    /// `cycle`: Init and the saved ones; `current`: the selected one.
-    pub fn view<'a>(&'a self, cycle: Vec<String>, current: &str, modified: bool) -> Element<'a, Message> {
+    /// `cycle`: Init, the patch's own and the saved ones; `current`: the selected one; `factory`:
+    /// it is one of the patch's own (read-only: no rename, no delete).
+    pub fn view<'a>(&'a self, cycle: Vec<String>, current: &str, modified: bool, factory: bool) -> Element<'a, Message> {
         let c = theme::c();
         let body: Element<'a, Message> = match &self.mode {
             Mode::List => {
                 let rows_n = cycle.len();
                 let rows = column(cycle.into_iter().map(|name| { let on = name == current; snapshot_row(name, on) })).spacing(1);
                 let is_init = current == INIT;
+                let fixed = is_init || factory;
                 let actions = column![
                     action("Save as new…", Some(Message::SaveAs)),
-                    action("Rename…", (!is_init).then_some(Message::Rename)),
+                    action("Rename…", (!fixed).then_some(Message::Rename)),
                     action(if is_init { "Revert to Init" } else { "Revert to saved" }, modified.then_some(Message::Revert)),
                     action("Export…", Some(Message::Export)),
-                    action("Delete…", (!is_init).then_some(Message::Delete)),
+                    action("Delete…", (!fixed).then_some(Message::Delete)),
                 ]
                 .spacing(1);
                 column![

@@ -218,7 +218,8 @@ Next for it:
 
 ## Build order
 
-1. **Factory snapshots + library descriptions/groups** — everything depends on them.
+1. ~~**Factory snapshots**~~ built 2026-11-29; every standard patch has its styles (3–5 each).
+   **Library descriptions/groups**: still open.
 2. ~~Patches that need nothing new~~ **built 2026-11-29**: Air, Bleed Gate, Tamer, Bus Glue,
    Vocal Chain, Throw Delay, each with its promises tested (`crates/dsp/tests/stdlib.rs`); the old
    factory patches moved to `test-patches/`. Their snapshots wait for step 1.

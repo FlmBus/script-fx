@@ -594,7 +594,8 @@ impl Shell {
                 }
                 notch::Message::Save => {
                     let name = self.session.snapshot(&params);
-                    if name == crate::snapshots::INIT {
+                    // Init and the patch's own snapshots are read-only: Save asks for a name.
+                    if name == crate::snapshots::INIT || self.session.is_factory(&name) {
                         self.open_naming(snapshot_menu::Purpose::SaveAs, String::new());
                     } else {
                         // Saving over the selected snapshot.
@@ -1424,7 +1425,7 @@ impl Shell {
         let notch = notch::view(notch::Props {
             snapshot: snapshot.clone(),
             modified: self.session.modified,
-            can_step: !self.session.snapshot_names().is_empty(),
+            can_step: self.session.snapshot_cycle().len() > 1,
             menu_open: self.snapshot_menu.is_some(),
             sync: if self.session.error.is_some() { notch::Sync::Error } else { notch::Sync::Ok },
             bypassed: self.plugin.params.bypass.value(),
@@ -1533,7 +1534,7 @@ impl Shell {
     fn snapshot_menu_layer(&self, current: &str) -> Option<Element<'_, Message>> {
         let menu = self.snapshot_menu.as_ref()?;
         let cycle = self.session.snapshot_cycle();
-        let card = menu.view(cycle, current, self.session.modified).map(Message::SnapshotMenu);
+        let card = menu.view(cycle, current, self.session.modified, self.session.is_factory(current)).map(Message::SnapshotMenu);
         Some(
             container(card)
                 .width(Fill)

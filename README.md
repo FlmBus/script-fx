@@ -145,7 +145,8 @@ window manager required.
 and, if they pass, builds for Linux x86_64, Windows x86_64 and macOS universal: VST3 + CLAP +
 standalone, **diagnostics** on (`--features diagnostics`: a log file, see `crates/plugin/src/diag.rs`),
 debug symbols, test patches and per-platform helper scripts (`.github/package/<platform>/`:
-install, run the standalone, collect a report zip). Branch pushes: workflow artifacts. **Push to
+install, run the standalone, collect a report zip). Pull requests: workflow artifacts (other
+branch pushes don't build). **Push to
 `main`: the rolling pre-release
 [nightly](https://github.com/FlmBus/script-fx/releases/tag/nightly)** (no login needed to
 download). Tags `v*`: a release (see Releasing). macOS builds are ad-hoc signed (not notarized,

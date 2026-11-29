@@ -35,10 +35,21 @@ local macros = {
 local modulators: { ModulatorConfig } = { { id = "follow", attack_ms = 5, release_ms = 250 } }
 local assignments: { ModAssignment } = { { source = "follow", destination = echo.params.mix, amount = -1 } }
 
+-- Styles. Time steps through 1/16, 1/8T, 1/16., 1/8, 1/4T, 1/8., 1/4, 1/2T, 1/4., 1/2 (k / 9).
+local snapshots: { Snapshot } = {
+  { name = "Quarter throw", macros = { throw = 0.35, time = 6 / 9, repeats = 0.4,  dark = 0.45, dirt = 0.25 } },
+  { name = "Dotted eighth", macros = { throw = 0.3,  time = 5 / 9, repeats = 0.45, dark = 0.4,  dirt = 0.2 } },
+  -- one quick unsynced repeat (Time at its start, so the knob is just the 110 ms)
+  { name = "Slapback",      macros = { throw = 0.3,  time = 0,     repeats = 0,    dark = 0.3,  dirt = 0.4 },
+    -- (typed: Luau would read the table's values as booleans from the first one)
+    params = { [echo.params.synced] = false, [echo.params.time] = 110 } :: { [Param]: boolean | number } },
+  { name = "Dub",           macros = { throw = 0.45, time = 8 / 9, repeats = 0.7,  dark = 0.7,  dirt = 0.6 } },
+}
 return Patch.new("Throw Delay", {
   author = "FlmBus",
   chain = Chain.new { echo },
   macros = macros,
+  snapshots = snapshots,
   modulators = modulators,
   assignments = assignments,
   theme = { colors = { accent = "#ffd166", bg = "#16130c", ink = "#fff6df" } },

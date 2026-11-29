@@ -219,7 +219,12 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
      reopening the window repeatedly, an assistant turn with Undo. **Round complete.** Left for
      other hosts: Studio One and Fender Studio (VST3 only), Windows and macOS.
 6. ~~**Snapshots**~~ built 2026-11-25 (see "Snapshots" above). Left: check the native file
-   dialogs on Windows, macOS and in hosts; factory snapshots shipped with patches, if wanted.
+   dialogs on Windows, macOS and in hosts. **Factory snapshots built 2026-11-29:** a patch
+   declares its styles (`snapshots = { { name, macros = { id = 0..1 }, params = { [Param] = v } } }`
+   in `Patch.new`, `patch::FactorySnapshot`); they are listed after Init and before the saved
+   ones (notch ‹ ›, menu, library), recalled like the saved ones, and read-only: no rename or
+   delete, Save on one asks for a new name, a saved or imported snapshot can't take a factory
+   name.
 7. **Multi-track Listen** (the real feature, with the chat; all decided 2026-11-25, Flemming).
    Clicking Listen lets the user **choose which instances to record**, default: only the current
    one. Every selected instance contributes its **input and output** with the **full** analysis

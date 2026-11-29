@@ -81,6 +81,11 @@ impl Snapshot {
         }
     }
 
+    /// A snapshot the patch ships (`Patch::snapshots`), as if it were a file.
+    pub fn factory(folder: &str, f: &patch::FactorySnapshot) -> Self {
+        Self { format: FORMAT, patch: folder.to_string(), macros: f.macros.clone(), params: f.params.clone(), ..Default::default() }
+    }
+
     /// Same sound, give or take float noise (values that went through a knob and back).
     pub fn same_sound(&self, other: &Self) -> bool {
         let close = |a: &BTreeMap<String, f32>, b: &BTreeMap<String, f32>| {

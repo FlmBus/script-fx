@@ -39,9 +39,17 @@ local macros = {
   Macro.new("output", "Output", { default = 0.5 }):drives(out.params.db, { from = -12, to = 12 }),
 }
 
+-- Styles: from barely there to pushed.
+local snapshots: { Snapshot } = {
+  { name = "Gentle", macros = { glue = 0.3, tilt = 0.5,  warmth = 0.15, width = 0.5,  clip = 0 } },
+  { name = "Punchy", macros = { glue = 0.5, tilt = 0.55, warmth = 0.25, width = 0.5,  clip = 0.3 } },
+  { name = "Loud",   macros = { glue = 0.7, tilt = 0.55, warmth = 0.35, width = 0.55, clip = 0.7 },
+    params = { [comp.params.ratio] = 4 } },
+}
 return Patch.new("Bus Glue", {
   author = "FlmBus",
   chain = Chain.new { comp, low, high, warmth, width, clip, out },
   macros = macros,
+  snapshots = snapshots,
   theme = { colors = { accent = "#c9a7ff", bg = "#14111c", ink = "#f1ebff" } },
 })

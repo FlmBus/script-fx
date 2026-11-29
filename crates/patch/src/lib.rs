@@ -679,6 +679,19 @@ pub struct Patch {
     pub theme: Theme,
     /// `Patch.new` got a `surface` (the patch's own UI, built by `ui_components::Ui`).
     pub has_surface: bool,
+    /// The patch's own snapshots (styles), in its order; listed after Init, read-only.
+    pub snapshots: Vec<FactorySnapshot>,
+}
+
+/// A snapshot the patch ships (`snapshots` in `Patch.new`): macro positions (normalized, by id)
+/// and knob values (plain, by param id). What it doesn't name is the patch's default.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct FactorySnapshot {
+    pub name: String,
+    #[serde(default)]
+    pub macros: BTreeMap<String, f32>,
+    #[serde(default)]
+    pub params: BTreeMap<String, f32>,
 }
 
 impl Patch {
@@ -697,6 +710,7 @@ impl Patch {
             meters: Vec::new(),
             theme: Theme::default(),
             has_surface: false,
+            snapshots: Vec::new(),
         }
     }
 
@@ -730,7 +744,8 @@ impl Patch {
         validate_assignments(&assignments, &params, &macros)?;
         let chain: Vec<BlockSpec> = opt_from_lua(lua, root.get("chain")?)?;
         let meters = chain::validate(&chain, &params)?;
-        Ok(Patch { name, author, dir, params, macros, modulations, modulators, assignments, chain, meters, theme, has_surface })
+        let snapshots: Vec<FactorySnapshot> = opt_from_lua(lua, root.get("snapshots")?)?;
+        Ok(Patch { name, author, dir, params, macros, modulations, modulators, assignments, chain, meters, theme, has_surface, snapshots })
     }
 
     pub fn macro_index(&self, id: &str) -> Option<usize> {
@@ -1617,6 +1632,38 @@ mod tests {
         assert!(p.choice_view(&Source::Macro(1), &values).is_none(), "a knob macro");
         let i = p.param_index("r.freeze").unwrap();
         assert_eq!(p.choice_view(&Source::Param(i), &values).unwrap().options.len(), 2);
+    }
+
+    #[test]
+    fn factory_snapshots() {
+        let p = load(
+            "local d = Blocks.Delay.new('d', {})
+             local r = Blocks.Reverb.new('r', {})
+             local mix = Macro.new('mix', 'Mix'):drives(d.params.mix)
+             return Patch.new('T', { chain = Chain.new { d, r }, macros = { mix }, snapshots = {
+               { name = 'Wet', macros = { mix = 0.8 }, params = { [d.params.feedback] = 60, [r.params.freeze] = true } },
+               { name = 'Synced', macros = { [mix] = 0.2 }, params = { [d.params.synced] = true, [d.params.time] = '1/8' } },
+             } })",
+        )
+        .unwrap();
+        assert_eq!(p.snapshots.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Wet", "Synced"]);
+        assert_eq!(p.snapshots[0].macros["mix"], 0.8);
+        assert_eq!((p.snapshots[0].params["d.feedback"], p.snapshots[0].params["r.freeze"]), (60.0, 1.0));
+        let time = &p.params[p.param_index("d.time").unwrap()];
+        assert_eq!(notes::NOTES[time.note_at(time.normalize(p.snapshots[1].params["d.time"]))].0, "1/8");
+        for (bad, msg) in [
+            ("{ name = 'Init' }", "not 'Init'"),
+            ("{ name = 'A' }, { name = 'A' }", "twice"),
+            ("{ name = 'A', macros = { nope = 0.5 } }", "not one of the patch's macros"),
+            ("{ name = 'A', macros = { mix = 2 } }", "0..1"),
+            ("{ name = 'A', params = { ['d.feedback'] = 50 } }", "keyed by the Param"),
+            ("{ name = 'A', params = { [d.params.feedback] = 500 } }", "not a value it takes"),
+        ] {
+            let src = format!("local d = Blocks.Delay.new('d', {{}}) local mix = Macro.new('mix', 'Mix'):drives(d.params.mix)
+                return Patch.new('T', {{ chain = Chain.new {{ d }}, macros = {{ mix }}, snapshots = {{ {bad} }} }})");
+            let e = load(&src).err().unwrap().to_string();
+            assert!(e.contains(msg), "{bad}: {e}");
+        }
     }
 
     #[test]

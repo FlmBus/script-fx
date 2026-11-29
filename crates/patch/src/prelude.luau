@@ -159,6 +159,8 @@ local KINDS = {
   modulators = { list_of(function(v) return type(v) == "table" and getmetatable(v) == nil end), "a non-empty list of modulator tables" },
   assignments = { list_of(function(v) return type(v) == "table" and getmetatable(v) == nil end), "a non-empty list of assignment tables" },
   destination = { function(v) return is(v, Param) or is(v, Macro) end, "a Param or Macro" },
+  snapshots = { list_of(function(v) return type(v) == "table" and getmetatable(v) == nil end), "a non-empty list of { name = ..., macros = { ... } }" },
+  table = { function(v) return type(v) == "table" end, "a table" },
 }
 
 -- `fields` is an ordered list of "name:kind" or "name:kind!" (required), or knob settings
@@ -803,7 +805,49 @@ Patch.__name = "Patch"
 
 Patch.__is_patch = true
 
-local PATCH_FIELDS = parse_fields { "author:string", "chain:chain", "macros:macros", "modulators:modulators", "assignments:assignments", "theme:theme", "surface:surface" }
+local PATCH_FIELDS = parse_fields { "author:string", "chain:chain", "macros:macros", "modulators:modulators", "assignments:assignments", "theme:theme", "surface:surface", "snapshots:snapshots" }
+
+-- Factory snapshots: the patch's own named sounds (styles), listed after Init. Each names macro
+-- positions (0..1, by macro or its id) and, for what no macro reaches, knob values (by Param: a
+-- number, a switch's true/false, a choice's option name or a timed knob's note length).
+local SNAPSHOT_FIELDS = parse_fields { "name:string!", "macros:table", "params:table" }
+local function check_snapshots(list, macros, what, level)
+  local ids, seen, out = {}, {}, {}
+  for _, m in ipairs(macros or {}) do ids[m.id] = true end
+  for i, snap in ipairs(list) do
+    local swhat = fmt("%s.snapshots[%d]", what, i)
+    options(swhat, snap, SNAPSHOT_FIELDS, level + 1)
+    local name = snap.name
+    if name == "" or name == "Init" or #name > 48 or name:find("[/\\:]") then
+      fail(fmt("%s: the name must be 1..48 characters, not 'Init', without / \\ :", swhat), level + 1)
+    end
+    if seen[name] then fail(fmt("%s: '%s' is there twice", swhat, name), level + 1) end
+    seen[name] = true
+    local m_out, p_out = {}, {}
+    for k, v in pairs(snap.macros or {}) do
+      local id = if is(k, Macro) then k.id else k
+      if type(id) ~= "string" or not ids[id] then fail(fmt("%s: macros: '%s' is not one of the patch's macros", swhat, tostring(id)), level + 1) end
+      if type(v) ~= "number" or v < 0 or v > 1 then fail(fmt("%s: macros.%s must be 0..1, got %s", swhat, id, describe(v)), level + 1) end
+      m_out[id] = v
+    end
+    for k, v in pairs(snap.params or {}) do
+      if not is(k, Param) then fail(fmt("%s: params are keyed by the Param itself ([block.params.name] = value), got %s", swhat, describe(k)), level + 1) end
+      local x = v
+      if type(v) == "boolean" and k.options and #k.options == 2 then x = v and 1 or 0
+      elseif type(v) == "string" and k.options then x = (table.find(k.options, v) or 0) - 1
+      elseif type(v) == "string" and k.timed then
+        local n = table.find(NOTE_LABELS, v)
+        x = n and note_plain(k, n - 1)
+      end
+      if type(x) ~= "number" or x < math.min(k.min, k.max) or x > math.max(k.min, k.max) then
+        fail(fmt("%s: params[%s] = %s is not a value it takes", swhat, k.id, describe(v)), level + 1)
+      end
+      p_out[k.id] = x
+    end
+    out[i] = { name = name, macros = m_out, params = p_out }
+  end
+  return out
+end
 
 local MOD_FOLLOW_FIELDS = parse_fields { "id:string!", "attack_ms:number", "release_ms:number" }
 -- sync (a note length, "1/8") overrides rate_hz: the LFO cycle / one step lasts that long at the host tempo.
@@ -880,9 +924,10 @@ function Patch.new(name, o)
   if o.theme then check_theme(o.theme, what, 2) end
   local modulators = o.modulators and check_modulators(o.modulators, what, 2) or {}
   local assignments = o.assignments and check_assignments(o.assignments, what, 2) or {}
+  local snapshots = o.snapshots and check_snapshots(o.snapshots, o.macros, what, 2) or {}
   return setmetatable({ name = name, author = o.author, chain = o.chain, macros = o.macros or {},
                         modulators = modulators, assignments = assignments, theme = o.theme,
-                        surface = o.surface }, Patch)
+                        surface = o.surface, snapshots = snapshots }, Patch)
 end
 
 ---------------------------------------------------------------- Meters
@@ -980,5 +1025,6 @@ return function(p)
     assignments[i] = { source = a.source, destination = dst, settings = a.settings }
   end
   return { name = p.name, author = p.author, params = params, macros = macros,
-           modulators = p.modulators, assignments = assignments, chain = chain, theme = export_theme(p.theme) }
+           modulators = p.modulators, assignments = assignments, chain = chain, theme = export_theme(p.theme),
+           snapshots = p.snapshots }
 end
