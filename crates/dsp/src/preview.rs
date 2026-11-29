@@ -198,7 +198,7 @@ fn linear(kind: &BlockKind, v: &dyn Fn(&ParamRef) -> f32, f: f64, sweep: f32) ->
             let z = delay(f, 1.0);
             let stage = (re(a) + z) / (re(1.0) + re(a) * z);
             let mut chain = re(1.0);
-            for _ in 0..stages.unwrap_or(4) {
+            for _ in 0..stages.unwrap_or(6) {
                 chain = chain * stage;
             }
             blend(pct(mix), chain / (re(1.0) + re(-signed(feedback)) * z * chain))

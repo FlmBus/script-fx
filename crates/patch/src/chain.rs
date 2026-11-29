@@ -595,6 +595,29 @@ impl BlockKind {
     }
 }
 
+impl BlockKind {
+    /// [`BlockKind::sub_chains`], to change them.
+    pub fn sub_chains_mut(&mut self) -> Vec<&mut Chain> {
+        match self {
+            BlockKind::Compressor(c) | BlockKind::FetCompressor(c) | BlockKind::OptoCompressor(c) | BlockKind::VariMuCompressor(c) => {
+                vec![&mut c.detector_chain]
+            }
+            BlockKind::Transient { detector_chain, .. }
+            | BlockKind::Gate { detector_chain, .. }
+            | BlockKind::DeEsser { detector_chain, .. }
+            | BlockKind::DynamicEq { detector_chain, .. } => vec![detector_chain],
+            BlockKind::BandSplit { bands, .. } => bands.iter_mut().collect(),
+            BlockKind::Parallel { branches, .. } => branches.iter_mut().collect(),
+            BlockKind::MidSide { mid, side } => vec![mid, side],
+            BlockKind::TransientSplit { attack, sustain, .. } => vec![attack, sustain],
+            BlockKind::Feedback { chain, .. } => vec![chain],
+            BlockKind::LeftRight { left, right } => vec![left, right],
+            BlockKind::Delay { feedback_chain, .. } => vec![feedback_chain],
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl BlockSpec {
     pub fn has_meter(&self) -> bool {
         self.kind.idle_meter().is_some()

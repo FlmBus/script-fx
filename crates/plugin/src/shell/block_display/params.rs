@@ -111,7 +111,7 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
         },
         BlockKind::Chorus { rate: r, sync, depth, .. } => format!("{} · depth {}", rate(r, sync), show(depth)),
         BlockKind::Flanger { rate: r, sync, depth, feedback, .. } => format!("{} · depth {} · feedback {}", rate(r, sync), show(depth), show(feedback)),
-        BlockKind::Phaser { rate: r, sync, freq, stages, .. } => format!("{} stages · {} · centre {}", stages.unwrap_or(4), rate(r, sync), show(freq)),
+        BlockKind::Phaser { rate: r, sync, freq, stages, .. } => format!("{} stages · {} · centre {}", stages.unwrap_or(6), rate(r, sync), show(freq)),
         BlockKind::Tremolo { rate: r, sync, depth, shape, .. } | BlockKind::AutoPan { rate: r, sync, depth, shape, .. } => {
             format!("{} · depth {} · {}", rate(r, sync), show(depth), shape_name(*shape))
         }

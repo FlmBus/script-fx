@@ -23,7 +23,8 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   (`postfx` `soft`) behind the open modal. ‹ › beside the modal and ← → walk the chain (the camera
   pans; order = processing order, so a band split's low band comes first). ✕, Escape or a click
   beside it zoom back out. Knob cells and DSP-based displays for some blocks; the display takes the
-  width the knobs leave, more than eight knobs scroll.
+  width the controls leave; more than eight go on pages (pills over the column), and settings that
+  aren't knobs (phase, lookahead, ping-pong, modes) are choice cells in the grid.
 - **Modulation**: two kinds of route, macro slots (`Patch::modulations`) and modulator
   assignments (`Patch::assignments`), one model for the shell (`patch::routes`: `Route`,
   `RouteSource`, add/remove). Normalized deltas sum onto the knob's base. Drag a macro's grip (the
@@ -149,16 +150,15 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    ones restyled, every block drawable from its knobs has a display; next live data through
    subscribed taps; built 2026-11-28 for Gain, Width, DC block, TransientSplit, Feedback and the
    detector level behind the compressors' GR; next Tremolo, Stutter, the EQ analyser, LFO phases). Band split and MonoBass have a `slope`
-   (24/48 dB/oct, LR4/LR8); Haas takes negative delays (delays the other channel); knob groups as pages and choices
-   (same doc, §3). Walking the chain takes rapid clicks on ‹ › and repeated ← → (2026-11-28): a
+   (24/48 dB/oct, LR4/LR8); Haas takes negative delays (delays the other channel). Knob groups as
+   pages and choices built 2026-11-28 (same doc, §3: the compressor has Main | Detector |
+   Character; phase, lookahead, ping-pong, modes, shapes, stages are cells in the grid). Walking the chain takes rapid clicks on ‹ › and repeated ← → (2026-11-28): a
    step during a pan retargets it from where the camera and the sliding content are. Not yet checked:
    light mode, UI scale ≠ 100 %, a scrolled chain.
 4. **Blocks for professional chains** ([`research/blocks.md`](research/blocks.md) §4). Built
    2026-11-28: `detector_chain` (the internal sidechain) on the dynamics blocks, and the elementary
    layer's first three (§5: `DelayLine`, `TransientSplit`, `Feedback`). Next: the external key input,
-   then AllPass, Noise, Slew, then the P2 list. The big
-   blocks outgrow their modal: the compressor has 14 knobs, and `phase` and `lookahead` aren't
-   shown at all — they need the knob groups and choices from step 3.
+   then AllPass, Noise, Slew, then the P2 list.
 5. **Hands-on check in Reaper and Carla**: everything above plus knob drag/double-click on all
    panels, chat typing (Enter/Shift+Enter, selection, clipboard, dead keys), Listen, UI scale
    (live and reopening at ≠ 100 %, host accepts the resize), library wheel scrolling, controls

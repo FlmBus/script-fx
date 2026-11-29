@@ -93,4 +93,21 @@ The modal holds 8 knobs (4 × 2). Bigger blocks split their knobs into **groups,
   a knob's size inside a group (a switch or a pick list), not an extra row.
 - Later: a patch may override a type's groups.
 
-Until groups exist, more than 8 knobs scroll in the knob column.
+**Built 2026-11-28** (`shell/block_groups.rs`, `shell/choice.rs`, `patch/src/choices.rs`):
+- Groups: a block type declares them only when it needs to (the compressors: Main with auto
+  makeup next to makeup, Detector with the lookahead, Character); the rest get their knobs, then
+  their choices, in pages of eight. A control a declaration doesn't name joins its last group. The
+  column and the display are laid out for the fullest page, so switching pages doesn't move the
+  display. Pills sit in the gap between the header and the body, over the column; the page goes
+  back to the first on every open or walk.
+- Choices: `BlockKind::choices` lists each type's (phase on EQs, filters and BandSplit;
+  auto makeup and lookahead on the compressors; lookahead on Limiter, Gate, DeEsser, Transient,
+  TransientSplit; ping-pong; Rectifier and DynamicEq mode; LFO shape; Haas channel; Invert
+  channels; Phaser stages); `choice`/`set_choice` read and write them by the same names. Two or
+  three options show as a list (click picks), more as `‹ value ›` (click a half or scroll steps).
+  A pick changes the patch and rebuilds the graph (a hard swap: tails restart; the host gets the
+  new latency); it is kept in `ModEdits::choices` (`"<block>.<choice>"`), so it is saved with the
+  project, replayed on every load, part of snapshots, and dropped when the patch file itself
+  changes that choice (an assistant edit).
+- Not choices (yet): `sync` (the `Hz | sync` pills on block knobs, STATUS step 1),
+  `oversampling`, a Resonator's notes, a Waveshaper's curve, sub-chains.

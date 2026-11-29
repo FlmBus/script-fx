@@ -17,7 +17,7 @@ use nice_plug_iced::iced::{
 };
 use patch::{BlockSpec, Patch, Values};
 
-use super::{backdrop, block_modal, chain_view, icons, knob, motion, notch, routing, stage, theme, zoom};
+use super::{backdrop, block_modal, chain_view, choice, icons, knob, motion, notch, routing, stage, theme, zoom};
 
 /// What the chain surface reports to the shell.
 #[derive(Debug, Clone)]
@@ -30,6 +30,10 @@ pub enum Message {
     Walk(bool),
     /// A knob in the open modal (param index). The shell applies it: param writes need the host.
     Knob(usize, knob::KnobEvent),
+    /// A choice picked in the open modal. The shell applies it: it changes the patch.
+    Choice(choice::Pick),
+    /// Another page of the open modal's controls.
+    Page(usize),
 }
 
 /// What the surface needs from the shell to lay itself out.
@@ -50,6 +54,8 @@ pub struct ChainSurface {
     open: Option<String>,
     /// The chain ↔ modal transition (or a walk along the chain) while it runs.
     motion: Option<motion::Motion>,
+    /// The open modal's page of controls (back to the first for every block).
+    page: usize,
 }
 
 impl ChainSurface {
@@ -64,6 +70,7 @@ impl ChainSurface {
             return;
         }
         self.open = Some(id);
+        self.page = 0;
         self.motion = Some(motion::Motion::new(motion::Kind::Open, now));
     }
 
@@ -101,6 +108,12 @@ impl ChainSurface {
         };
         self.motion = Some(motion::Motion::new(motion::Kind::Pan(start), now));
         self.open = Some(next);
+        self.page = 0;
+    }
+
+    /// Shows another page of the open modal's controls.
+    pub fn set_page(&mut self, page: usize) {
+        self.page = page;
     }
 
     /// Does the open modal point at params the patch no longer has? (It changed under the UI.)
@@ -287,10 +300,14 @@ impl ChainSurface {
 
         // The content, laid out at the modal's place and drawn scaled into the box.
         if let Some(block) = find_block(&patch.chain, &look.body.id).filter(|_| look.body.alpha > 0.0) {
-            let body = block_modal::view(patch, values, block, ctx.source_drag, look.body.title)
+            // The page belongs to the open block; one sliding out shows its first.
+            let page = if Some(look.body.id.as_str()) == open { self.page } else { 0 };
+            let body = block_modal::view(patch, values, block, ctx.source_drag, look.body.title, page)
                 .map(|m| match m {
                     block_modal::Message::Close => Message::Close,
                     block_modal::Message::Knob(i, e) => Message::Knob(i, e),
+                    block_modal::Message::Choice(p) => Message::Choice(p),
+                    block_modal::Message::Page(i) => Message::Page(i),
                 });
             let offset = look.body.at - target.position();
             let body = container(pin(body).x(target.x).y(target.y)).width(Fill).height(Fill);

@@ -1,22 +1,23 @@
 //! A block's modal (chain view → click a block): the block, grown. One fixed size for every
 //! block (`docs/research/mockups/block-modal.html`): a header (LED, id, type, the sources that
-//! move it, close), a display of what the block does on the left, its knobs on the right. The
-//! display takes the width the knobs leave (8 knobs: 4 × 2, 300 px; 3 knobs: 370 px); more than
-//! eight knobs scroll.
+//! move it, close), a display of what the block does on the left, its controls on the right. The
+//! display takes the width the controls leave (8: 4 × 2, 300 px; 3: 370 px).
 //!
-//! The knobs are the block's own params in the order its type declares them. All of them turn
-//! (saved with the project); each route into one is a meta knob on it, in its source's colour.
-//! While a source is dragged, every knob takes it (drop = new route).
+//! The controls are the block's knobs (its params) and its choices (`choice`), in groups of at
+//! most eight (`block_groups`); with more than one group, pills above the column switch the page
+//! and the display stays. All knobs turn (saved with the project); each route into one is a meta
+//! knob on it, in its source's colour. While a source is dragged, every knob takes it (drop = new
+//! route). A choice picked rebuilds the graph (saved with the project, like route edits).
 //!
 //! The shell draws the box, the arrows (‹ › walk the chain) and the transition (`motion`); the
 //! title is its own element ([`title`]) so the block's label can grow into it.
 
 use patch::{BlockSpec, Patch, Values};
 
-use super::{block_display, chain_view, icons, knob, routing, theme};
+use super::{block_display, block_groups, chain_view, choice, icons, knob, routing, theme};
 use nice_plug_iced::iced::{
     Border, Center, Element, Fill, Padding, Point, Size, Theme,
-    widget::{Row, button, column, container, row, scrollable, space, text},
+    widget::{Row, button, column, container, row, space, text},
 };
 
 #[derive(Debug, Clone)]
@@ -25,6 +26,16 @@ pub enum Message {
     Close,
     /// Input on a knob (param index).
     Knob(usize, knob::KnobEvent),
+    /// A choice picked.
+    Choice(choice::Pick),
+    /// Another group of controls (page index).
+    Page(usize),
+}
+
+impl From<choice::Pick> for Message {
+    fn from(p: choice::Pick) -> Self {
+        Message::Choice(p)
+    }
 }
 
 impl From<(usize, knob::KnobEvent)> for Message {
@@ -71,8 +82,16 @@ fn knobs_width(columns: usize) -> f32 {
 }
 
 /// The modal's content, exactly [`SIZE`] (the shell draws the box behind it). `title`: draw the
-/// title (off while the block's label is still growing into it).
-pub fn view<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, drag: Option<&routing::SourceDrag>, title: bool) -> Element<'a, Message> {
+/// title (off while the block's label is still growing into it). `page`: the group of controls
+/// shown (clamped).
+pub fn view<'a>(
+    patch: &'a Patch,
+    values: &'a Values,
+    block: &'a BlockSpec,
+    drag: Option<&routing::SourceDrag>,
+    title: bool,
+    page: usize,
+) -> Element<'a, Message> {
     let drop = drag.and_then(routing::SourceDrag::param_drop);
 
     let mut header = Row::new()
@@ -104,45 +123,51 @@ pub fn view<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, drag
         .style(theme::frame_ghost(false));
     header = header.push(close);
 
-    let n = block.params.len();
+    let groups = block_groups::groups(patch, block);
+    let page = page.min(groups.len() - 1);
+    // Laid out for the fullest page: the display keeps its width while the pages switch.
+    let n = block_groups::widest(&groups);
     let display = block_display::display(patch, values, block, Size::new(display_width(n), BODY_H));
     let mut body = Row::new().push(display).spacing(GAP);
     if n > 0 {
-        let cells = block.params.iter().map(move |r| {
-            let i = r.0;
-            let spec = &patch.params[i];
-            // The knob edits its base value; routes modulate around it (the arc shows where to).
-            let v = values.base(i);
-            knob::param_cell(knob::Param {
-                index: i,
-                label: &spec.name,
-                value_text: spec.display(v),
-                value: v,
-                effective: values.params.get(i).copied().unwrap_or(v),
-                default: spec.normalize(spec.default_plain()),
-                mods: routing::metas(patch, i).1,
-                drop,
-                modes: None,
-                colours: None,
-            })
+        let cells = groups[page].items.iter().map(move |item| match item {
+            block_groups::Item::Param(i) => {
+                let i = *i;
+                let spec = &patch.params[i];
+                // The knob edits its base value; routes modulate around it (the arc shows where to).
+                let v = values.base(i);
+                knob::param_cell(knob::Param {
+                    index: i,
+                    label: &spec.name,
+                    value_text: spec.display(v),
+                    value: v,
+                    effective: values.params.get(i).copied().unwrap_or(v),
+                    default: spec.normalize(spec.default_plain()),
+                    mods: routing::metas(patch, i).1,
+                    drop,
+                    modes: None,
+                    colours: None,
+                })
+            }
+            block_groups::Item::Choice(c) => {
+                let current = block.kind.choice(c.name).and_then(|v| c.index_of(&v)).unwrap_or(0);
+                choice::cell(choice::Cell { block: block.id.clone(), choice: c.clone(), current })
+            }
         });
         let width = knobs_width(knob_columns(n));
         let grid = Row::with_children(cells).spacing(CELL_GAP).wrap().vertical_spacing(CELL_GAP);
-        let knobs: Element<'a, Message> = if n > 8 {
-            // More than the modal holds (the compressor): the knobs scroll.
-            scrollable(container(grid).width(width))
-                .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(3).scroller_width(3).margin(1)))
-                .style(theme::frame_hscrollbar)
-                .width(width + 6.0)
-                .height(BODY_H)
-                .into()
-        } else {
-            container(grid).width(width).height(BODY_H).center_y(BODY_H).into()
-        };
-        body = body.push(knobs);
+        body = body.push(container(grid).width(width).height(BODY_H).center_y(BODY_H));
+    }
+    // Between the header and the body: the pages' pills, over the controls' column.
+    let mut pills = Row::new().spacing(4).height(BODY_Y - HEADER_Y - HEADER_H).align_y(Center);
+    if groups.len() > 1 {
+        pills = pills.push(space::horizontal().width(display_width(n) + GAP));
+        for (i, g) in groups.iter().enumerate() {
+            pills = pills.push(page_pill(&g.name, i == page).on_press(Message::Page(i)));
+        }
     }
 
-    container(column![header, space::vertical().height(BODY_Y - HEADER_Y - HEADER_H), body.height(BODY_H)])
+    container(column![header, pills, body.height(BODY_H)])
         .width(SIZE.width)
         .height(SIZE.height)
         .padding(Padding { top: HEADER_Y, left: PAD, right: PAD, bottom: PAD })
@@ -160,6 +185,20 @@ pub fn title<'a, M: 'a>(patch: &Patch, values: &Values, block: &'a BlockSpec, al
     });
     let ink = theme::alpha(theme::c().frame_ink, alpha);
     row![dot, text(&block.id).size(TITLE_SIZE).font(theme::font::SANS_SEMIBOLD).color(ink)].spacing(8).align_y(Center).height(TITLE_H).into()
+}
+
+/// A page's pill: its group's name, lit when shown.
+fn page_pill<'a>(name: &str, on: bool) -> button::Button<'a, Message> {
+    button(text(name.to_string()).size(10.5).color(if on { theme::c().frame_ink } else { theme::c().frame_muted }))
+        .padding(Padding { top: 1.0, bottom: 1.0, left: 8.0, right: 8.0 })
+        .style(move |_: &Theme, status| {
+            let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(theme::alpha(theme::c().frame_ink, if on { 0.1 } else if hover { 0.05 } else { 0.0 }).into()),
+                border: Border { radius: theme::radius(theme::RADIUS_PILL), ..Default::default() },
+                ..Default::default()
+            }
+        })
 }
 
 /// A source that moves the block: its colour and name.

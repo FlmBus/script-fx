@@ -322,6 +322,17 @@ impl Session {
         self.graph_dirty = true;
     }
 
+    /// A block choice picked in its modal: changes the patch (kept as an edit against the file,
+    /// like a route) and rebuilds the graph. A value the block doesn't take is ignored.
+    pub fn set_choice(&mut self, params: &FxParams, pick: super::choice::Pick) {
+        let Some(cur) = &mut self.current else { return };
+        let Some(block) = patch::choices::find_block_mut(&mut cur.patch.chain, &pick.block) else { return };
+        if block.kind.set_choice(pick.name, &pick.value) {
+            params.mod_edits.write().unwrap().choices.insert(format!("{}.{}", pick.block, pick.name), pick.value);
+            self.graph_dirty = true;
+        }
+    }
+
     /// A modulator's settings changed (the drawer). Invalid settings are ignored.
     pub fn set_modulator(&mut self, params: &FxParams, spec: ModulatorSpec) {
         let Some(cur) = &mut self.current else { return };
@@ -566,6 +577,18 @@ fn carry_over(params: &FxParams, old: &Patch, new: &Patch) -> Vec<f32> {
     if old.modulators != new.modulators {
         edits.modulators = None;
     }
+    // A choice the change set differently in the file: the file's new value applies.
+    let choice = |p: &Patch, key: &str| {
+        let (block, name) = key.rsplit_once('.')?;
+        let mut v = None;
+        patch::chain::walk(&p.chain, &mut |b| {
+            if b.id == block {
+                v = b.kind.choice(name);
+            }
+        });
+        v
+    };
+    edits.choices.retain(|key, _| choice(old, key) == choice(new, key));
     drop(edits);
 
     let value = |i: usize| match old.macro_index(&new.macros[i].id) {

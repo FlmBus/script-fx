@@ -182,6 +182,9 @@ pub struct ModEdits {
     pub removed: Vec<String>,
     pub assignments: Option<Vec<ModAssignment>>,
     pub modulators: Option<Vec<ModulatorSpec>>,
+    /// The block choices the user picked (`"<block id>.<choice>"` → value, see
+    /// [`crate::choices`]).
+    pub choices: std::collections::BTreeMap<String, crate::ChoiceValue>,
 }
 
 impl ModEdits {
@@ -213,6 +216,13 @@ impl ModEdits {
         if let Some(list) = &self.modulators {
             if let Ok(v) = validate_modulators(list.clone()) {
                 patch.modulators = v;
+            }
+        }
+        for (key, value) in &self.choices {
+            // Block ids have no dots; the choice is what follows the last one.
+            let Some((block, name)) = key.rsplit_once('.') else { continue };
+            if let Some(b) = crate::choices::find_block_mut(&mut patch.chain, block) {
+                b.kind.set_choice(name, value);
             }
         }
     }
@@ -348,5 +358,35 @@ mod tests {
         assert!(!p.set_modulator(lfo));
         let wrong = ModulatorSpec { id: ModulatorId::Follow, settings: p.modulators[1].settings.clone() };
         assert!(!p.set_modulator(wrong));
+    }
+
+    #[test]
+    fn choice_edits_survive_a_save_and_apply_on_load() {
+        let (_, d) = patch(r#"
+            local f = Blocks.LowPass.new("f", { freq = 1000 })
+            local echo = Blocks.Delay.new("echo", { feedback_chain = Chain.new { Blocks.Limiter.new("lim") } })
+            return Patch.new("T", { chain = Chain.new { f, echo } })
+        "#);
+        let mut edits = ModEdits::default();
+        edits.choices.insert("f.phase".into(), crate::ChoiceValue::Text("linear".into()));
+        edits.choices.insert("echo.pingpong".into(), crate::ChoiceValue::Flag(true));
+        edits.choices.insert("lim.lookahead".into(), crate::ChoiceValue::Number(5.0));
+        // Gone or wrong: skipped, the patch still loads.
+        edits.choices.insert("gone.phase".into(), crate::ChoiceValue::Text("linear".into()));
+        edits.choices.insert("f.pingpong".into(), crate::ChoiceValue::Flag(true));
+        let edits: ModEdits = serde_json::from_str(&serde_json::to_string(&edits).unwrap()).unwrap();
+        let mut p = Patch::load(&d).unwrap();
+        edits.apply(&mut p);
+        let get = |p: &Patch, id: &str, name: &str| {
+            let mut v = None;
+            crate::chain::walk(&p.chain, &mut |b| if b.id == id { v = b.kind.choice(name) });
+            v
+        };
+        assert_eq!(get(&p, "f", "phase"), Some(crate::ChoiceValue::Text("linear".into())));
+        assert_eq!(get(&p, "echo", "pingpong"), Some(crate::ChoiceValue::Flag(true)));
+        assert_eq!(get(&p, "lim", "lookahead"), Some(crate::ChoiceValue::Number(5.0)));
+        // An old project without choices still reads.
+        let old: ModEdits = serde_json::from_str(r#"{"added":[],"removed":[]}"#).unwrap();
+        assert!(old.choices.is_empty());
     }
 }

@@ -14,6 +14,7 @@
 //! - `matrix`       every modulation route as a table, add/remove (notch: Matrix)
 //! - `routing`      how routes look (source names, colours, meta knobs) and the source drag
 //! - `block_modal`  a block's modal (click a block in the chain; `motion` + `zoom` + the renderer's blur)
+//! - `block_groups` the modal's pages of controls; `choice` a choice's cell (a block setting that isn't a knob)
 //! - `chat`         the chat sheet (Listen lives here)
 //! - `controls`     the controls sheet (macros, params, patch settings)
 //! - `settings`     the settings sheet (theme, interface size, passive mode)
@@ -37,7 +38,9 @@ mod backdrop;
 mod block_modal;
 mod brand;
 mod chain_surface;
+mod block_groups;
 mod chain_view;
+mod choice;
 mod chat;
 mod controls;
 mod dock;
@@ -708,6 +711,8 @@ impl Shell {
                 }
             }
             Message::Chain(chain_surface::Message::Knob(i, e)) => self.param_knob(i, e, &params, &shared),
+            Message::Chain(chain_surface::Message::Choice(pick)) => self.session.set_choice(&params, pick),
+            Message::Chain(chain_surface::Message::Page(i)) => self.chain.set_page(i),
             Message::Entry(entry::Message::Edit(text)) => {
                 if let Some(e) = &mut self.entry {
                     e.text = text;

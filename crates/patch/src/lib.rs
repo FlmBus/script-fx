@@ -21,12 +21,14 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub mod chain;
+pub mod choices;
 pub mod locale;
 pub mod routes;
 pub mod runtime;
 
 pub use routes::{ModEdits, Route, RouteSource};
 pub use chain::BlockSpec;
+pub use choices::{Choice, ChoiceValue};
 
 use mlua::{Lua, LuaSerdeExt};
 use serde::Deserialize;
