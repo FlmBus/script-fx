@@ -1,12 +1,12 @@
 [package]
 name = "ui-components"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
 mlua = { version = "0.12.2", features = ["luau", "vendored", "send"] }
-patch = { version = "0.1.0", path = "../patch" }
+patch = { path = "../patch" }
 resvg = "0.50.0"
 # SVG fonts (the same XML parser usvg uses).
 roxmltree = "0.21"
