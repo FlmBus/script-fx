@@ -168,6 +168,22 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
    (live and reopening at ≠ 100 %, host accepts the resize), library wheel scrolling, controls
    sheet (automation gestures, names), hot reload + error card, unload, close/reopen ×10, two
    instances, HiDPI.
+   **First round, Reaper (Linux, XWayland) and Carla, 2026-11-29** (Flemming):
+   - Fixed on the way: Reaper loaded a stale "ScriptFX Shell Spike" bundle (an old test plugin;
+     the real one is still named "ScriptFX PoC (sandbox)"); the window at UI scale ≠ 100 % and live
+     scale changes (cut off, bouncing sizes, Carla hanging: `vendor/nice-plug-iced` §1–2,
+     `vendor/baseview` §3); the window can now be resized and the layout grows; resizing lagged
+     (idle at 10 fps); later editor windows didn't know the track name.
+   - Works: project save and reopen (values, routes, modulators, choices, snapshot); chat typing,
+     selection, clipboard paste; PDC follows a latency change (a linear-phase toggle moves it by
+     4352 samples = 91 ms at 48 kHz); the patches/hot-reload items that were tried.
+   - Track names: CLAP gets them; **VST3 in Reaper doesn't** (`IInfoListener::setChannelContextInfos`
+     is never called, also not on rename; logged since `80dc0a9`). Use the CLAP in Reaper; a typed-in
+     name (multi-track Listen) covers hosts that send none. Reaper's own API
+     (`IReaperHostApplication`) could read it, Reaper only.
+   - Expected, noted: fast ‹ › clicks keep the outgoing content faded until they stop.
+   - Not yet checked: pointer lock on Hyprland, light theme, two instances in a project, automation
+     names in the controls sheet, Listen beyond one capture, the assistant in a host.
 6. ~~**Snapshots**~~ built 2026-11-25 (see "Snapshots" above). Left: check the native file
    dialogs on Windows, macOS and in hosts; factory snapshots shipped with patches, if wanted.
 7. **Multi-track Listen** (the real feature, with the chat; all decided 2026-11-25, Flemming).
