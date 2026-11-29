@@ -18,3 +18,9 @@ Hosts key automation by parameter ID, so renaming a parameter is safe; nice-plug
   CLAP: `host_params.rescan(RESCAN_INFO | RESCAN_TEXT)` (new `Task::RescanParamInfo`)
 
 Worth upstreaming. Whether a host re-reads names is host-specific: test per DAW.
+
+## 2. Log VST3 channel-context calls (`src/wrapper/vst3/wrapper.rs`, `setChannelContextInfos`)
+
+- One log line per call, with the track name and colour the host passed. CLAP instances in Reaper
+  got the track name; VST3 instances never did (2026-11-29), and the log tells whether the host
+  calls `IInfoListener::setChannelContextInfos` at all.

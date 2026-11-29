@@ -1936,6 +1936,9 @@ impl<P: Vst3Plugin> IInfoListenerTrait for Wrapper<P> {
                     color = Some(track_color_from_vst3_color(color_value as u32));
                 }
 
+                // PATCH(scriptfx): say that the host called, and what it gave (whether a host sends
+                // track names to VST3 at all is something to find out per host).
+                crate::nice_log!("vst3: setChannelContextInfos: name {:?}, colour {:?}", name, color);
                 let track_info = TrackInfo::new(name, color);
                 *current_track_info = track_info.clone();
 
