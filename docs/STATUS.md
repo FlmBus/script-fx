@@ -178,7 +178,9 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
      selection, clipboard paste; PDC follows a latency change (a linear-phase toggle moves it by
      4352 samples = 91 ms at 48 kHz); the patches/hot-reload items that were tried.
    - Track names: CLAP gets them; **VST3 in Reaper doesn't** (`IInfoListener::setChannelContextInfos`
-     is never called, also not on rename; logged since `80dc0a9`). Use the CLAP in Reaper; a typed-in
+     is never called, also not on rename; logged since `80dc0a9`). **Bitwig Studio (Linux) passes
+     them to the VST3** (a capture named its track "Beep Boop"), so the wrapper is fine and it's
+     Reaper's choice. Use the CLAP in Reaper; a typed-in
      name (multi-track Listen) covers hosts that send none. Reaper's own API
      (`IReaperHostApplication`) could read it, Reaper only.
    - Expected, noted: fast ‹ › clicks keep the outgoing content faded until they stop.
