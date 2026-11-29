@@ -1,0 +1,1466 @@
+<!doctype html>
+<!-- ScriptFX Code Guide: a visual tour of the codebase for readers who don't know Rust.
+     A static page: open it in a browser. Written against commit 2ddcbd9 (2026-11-29);
+     screenshots in img/ are from the standalone app at that commit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ScriptFX Code Guide</title>
+<meta name="description" content="A visual tour of the ScriptFX codebase for non-Rust developers: the window, the seven crates, the three threads, and how data moves between them.">
+<style>body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: the page is the plugin's frame; figures are windows cut into it; plain-words notes are
+   paper sheets (the chat's material). Contents run down the left like a signal line, IN to OUT.
+   Tokens come from the "ScriptFX Shell" design system; --audio and --luau are this guide's two
+   meaning colours (validated for both themes). */
+:root {
+  --frame: #e7e7ea;
+  --panel: #f4f4f6;
+  --node: #ffffff;
+  --code-bg: #fbfbfc;
+  --chip: #ebebee;
+  --track: #dcdce1;
+  --lane: rgba(0,0,0,0.025);
+  --control: rgba(0,0,0,0.06);
+  --hairline: rgba(0,0,0,0.08);
+  --edge: rgba(0,0,0,0.16);
+  --edge-strong: rgba(0,0,0,0.3);
+  --ink: #18181b;
+  --ink-2: #27272a;
+  --ink-3: #3f3f46;
+  --muted: #52525b;
+  --subtle: #5f5f67;
+  --invert: #18181b;
+  --on-invert: #fafafa;
+  --paper: #f7f6f2;
+  --paper-raised: #ffffff;
+  --paper-line: #d6d3cb;
+  --paper-divider: #e3e0d9;
+  --paper-ink: #1a1a1a;
+  --paper-ink-2: #2b2a27;
+  --paper-muted: #625e56;
+  --audio: #c2410c;
+  --audio-wash: rgba(194,65,12,0.07);
+  --luau: #008a7d;
+  --luau-wash: rgba(0,138,125,0.07);
+  --led-ok: #15803d;
+  --led-glow: rgba(21,128,61,0.28);
+  --pin-bg: #fafafa;
+  --pin-ink: #0b0b0c;
+  --shadow-sheet: 0 14px 36px rgba(26,26,36,0.13), 0 2px 6px rgba(26,26,36,0.08);
+  --f-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-paper: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --f-paper-mono: "DM Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --frame: #0b0b0c; --panel: #141416; --node: #1e1e22; --code-bg: #0f0f11; --chip: #26262b; --track: #2a2a30;
+    --lane: rgba(255,255,255,0.02); --control: rgba(255,255,255,0.08); --hairline: rgba(255,255,255,0.06);
+    --edge: rgba(255,255,255,0.16); --edge-strong: rgba(255,255,255,0.3);
+    --ink: #fafafa; --ink-2: #e4e4e7; --ink-3: #d4d4d8; --muted: #a1a1aa; --subtle: #8b8b92;
+    --invert: #f4f4f5; --on-invert: #0b0b0c;
+    --paper: #1c1c1f; --paper-raised: #26262a; --paper-line: #3a3a40; --paper-divider: #2e2e33;
+    --paper-ink: #f4f4f5; --paper-ink-2: #e4e4e7; --paper-muted: #a1a1aa;
+    --audio: #f2581c; --audio-wash: rgba(242,88,28,0.09); --luau: #26a597; --luau-wash: rgba(38,165,151,0.09);
+    --led-ok: #4ade80; --led-glow: rgba(74,222,128,0.35);
+    --shadow-sheet: 0 20px 50px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.3);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --frame: #0b0b0c; --panel: #141416; --node: #1e1e22; --code-bg: #0f0f11; --chip: #26262b; --track: #2a2a30;
+  --lane: rgba(255,255,255,0.02); --control: rgba(255,255,255,0.08); --hairline: rgba(255,255,255,0.06);
+  --edge: rgba(255,255,255,0.16); --edge-strong: rgba(255,255,255,0.3);
+  --ink: #fafafa; --ink-2: #e4e4e7; --ink-3: #d4d4d8; --muted: #a1a1aa; --subtle: #8b8b92;
+  --invert: #f4f4f5; --on-invert: #0b0b0c;
+  --paper: #1c1c1f; --paper-raised: #26262a; --paper-line: #3a3a40; --paper-divider: #2e2e33;
+  --paper-ink: #f4f4f5; --paper-ink-2: #e4e4e7; --paper-muted: #a1a1aa;
+  --audio: #f2581c; --audio-wash: rgba(242,88,28,0.09); --luau: #26a597; --luau-wash: rgba(38,165,151,0.09);
+  --led-ok: #4ade80; --led-glow: rgba(74,222,128,0.35);
+  --shadow-sheet: 0 20px 50px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.3);
+  color-scheme: dark;
+}
+
+body {
+  background: var(--frame);
+  color: var(--ink-3);
+  font-family: var(--f-sans);
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+a { color: var(--ink); text-decoration-color: var(--edge-strong); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ink); }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+code {
+  font-family: var(--f-mono);
+  font-size: 0.86em;
+  background: var(--control);
+  color: var(--ink-2);
+  border-radius: 6px;
+  padding: 0.08em 0.36em;
+  overflow-wrap: anywhere;
+}
+strong { color: var(--ink); font-weight: 600; }
+
+.page {
+  max-width: 1260px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 44px 96px;
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 56px;
+}
+main { min-width: 0; }
+
+/* ---------- contents: a signal line ---------- */
+.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 28px); align-self: start; font-size: 13.5px; line-height: 1.35; }
+.toc-title { display: none; margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--subtle); }
+.toc .io { display: flex; align-items: center; gap: 12px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; color: var(--subtle); }
+.toc .io::before { content: ""; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--edge-strong); box-sizing: border-box; margin-left: 3px; }
+.toc ol { list-style: none; margin: 4px 0; padding: 0; position: relative; }
+.toc ol::before { content: ""; position: absolute; left: 8px; top: -4px; bottom: -4px; width: 1px; background: var(--edge-strong); }
+.toc a { display: flex; align-items: center; gap: 12px; padding: 6px 0; color: var(--muted); text-decoration: none; }
+.toc a:hover { color: var(--ink); }
+.toc .node { flex: none; width: 11px; height: 11px; margin-left: 3px; border-radius: 50%; background: var(--frame); border: 1.5px solid var(--edge-strong); box-sizing: border-box; position: relative; z-index: 1; transition: background-color .2s, box-shadow .2s, border-color .2s; }
+.toc a.active { color: var(--ink); font-weight: 500; }
+.toc a.active .node { background: var(--led-ok); border-color: var(--led-ok); box-shadow: 0 0 0 4px var(--led-glow); }
+
+/* ---------- type ---------- */
+.intro { padding-top: 8px; }
+.eyebrow { font-size: 12.5px; font-weight: 600; color: var(--subtle); margin: 0 0 8px; }
+h1 { font-size: clamp(32px, 4.4vw, 46px); line-height: 1.08; letter-spacing: -0.025em; font-weight: 700; color: var(--ink); margin: 0 0 18px; text-wrap: balance; max-width: 20ch; }
+h2 { font-size: clamp(24px, 2.8vw, 30px); line-height: 1.15; letter-spacing: -0.018em; font-weight: 650; color: var(--ink); margin: 0 0 14px; text-wrap: balance; }
+h3 { font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -0.005em; color: var(--ink); margin: 44px 0 10px; text-wrap: balance; }
+h4 { font-size: 15.5px; line-height: 1.35; font-weight: 600; color: var(--ink); margin: 0; }
+main p { max-width: 68ch; margin: 0 0 14px; }
+.lede { font-size: 18.5px; line-height: 1.6; color: var(--ink-2); max-width: 60ch; }
+section { padding-top: 76px; scroll-margin-top: 8px; }
+.small { font-size: 13.5px; color: var(--muted); }
+
+/* ---------- legend in the intro ---------- */
+.key { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 26px 0 10px; padding: 16px 18px; background: var(--panel); border-radius: 14px; font-size: 14px; color: var(--ink-2); max-width: 880px; }
+.key span { display: inline-flex; align-items: center; gap: 9px; }
+.sw-audio { width: 26px; height: 3px; border-radius: 2px; background: var(--audio); }
+.sw-luau { width: 18px; height: 14px; border-radius: 4px; border: 1.5px solid var(--luau); background: var(--luau-wash); box-sizing: border-box; }
+.sw-rust { width: 18px; height: 14px; border-radius: 4px; border: 1px solid var(--edge-strong); background: var(--node); box-sizing: border-box; }
+.sw-paper { width: 18px; height: 14px; border-radius: 4px; background: var(--paper); border: 1px solid var(--paper-line); box-sizing: border-box; box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
+.swipe { display: none; font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+.meta { font-size: 13.5px; color: var(--muted); margin-top: 12px; }
+
+/* ---------- figures ---------- */
+.fig { margin: 24px 0 8px; background: var(--panel); border-radius: 14px; padding: 22px; }
+.fig figcaption { margin-top: 14px; font-size: 13.5px; line-height: 1.55; color: var(--muted); max-width: 86ch; }
+.fig-title { font-size: 13px; font-weight: 600; color: var(--subtle); margin: 0 0 12px; }
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.scroll-x > svg { min-width: 780px; }
+.scroll-x.narrow > svg { min-width: 620px; }
+
+/* inline SVG diagrams */
+.dg { display: block; width: 100%; height: auto; font-family: var(--f-sans); }
+.dg text { fill: var(--ink-2); font-size: 13px; }
+.dg .t-b { fill: var(--ink); font-weight: 600; font-size: 14px; }
+.dg .t-bs { fill: var(--ink); font-weight: 600; font-size: 13px; }
+.dg .t-s { fill: var(--muted); font-size: 11.5px; }
+.dg .t-xs { fill: var(--muted); font-size: 11px; }
+.dg .mono { font-family: var(--f-mono); }
+.dg .t-name { font-family: var(--f-mono); font-weight: 600; font-size: 15px; fill: var(--ink); }
+.dg .t-ok { fill: var(--led-ok); font-weight: 700; font-size: 14px; }
+.dg .n { fill: var(--node); stroke: var(--edge); stroke-width: 1; }
+.dg .n-audio { fill: var(--node); stroke: var(--audio); stroke-width: 1.5; }
+.dg .n-luau { fill: var(--luau-wash); stroke: var(--luau); stroke-width: 1.5; }
+.dg .n-dash { fill: none; stroke: var(--edge-strong); stroke-width: 1; stroke-dasharray: 5 4; }
+.dg .lane { fill: var(--lane); stroke: var(--edge); stroke-width: 1; }
+.dg .lane-audio { fill: var(--audio-wash); stroke: var(--audio); stroke-width: 1; stroke-opacity: 0.6; }
+.dg .lane-bg { fill: none; stroke: var(--edge-strong); stroke-width: 1; stroke-dasharray: 6 5; }
+.dg .w { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.dg .w-dot { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 0.5 5; stroke-linecap: round; }
+.dg .w-dash { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.dg .w-audio { fill: none; stroke: var(--audio); stroke-width: 2.5; }
+.dg .w-ok { fill: none; stroke: var(--led-ok); stroke-width: 1.75; }
+.dg .ah { fill: var(--muted); }
+.dg .ah-audio { fill: var(--audio); }
+.dg .ah-ok { fill: var(--led-ok); }
+.dg .io { fill: var(--panel); stroke: var(--ink-3); stroke-width: 1.5; }
+.dg .chip { fill: var(--chip); stroke: var(--edge); stroke-width: 1; }
+.dg .track { fill: var(--track); }
+.dg .bar-mod { fill: var(--ink-3); }
+.dg .dot-base { fill: var(--ink); stroke: var(--panel); stroke-width: 2.5; }
+.dg .dot-live { fill: var(--audio); stroke: var(--panel); stroke-width: 2.5; }
+.dg .x { stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+
+/* code */
+pre.code { font-family: var(--f-mono); font-size: 12.5px; line-height: 1.62; background: var(--code-bg); color: var(--ink-2); border-radius: 12px; padding: 14px 16px; margin: 0; overflow-x: auto; tab-size: 2; }
+pre.code.luau { box-shadow: inset 0 0 0 1.5px var(--luau); }
+pre.code code { all: unset; font: inherit; white-space: pre; }
+.code .c { color: var(--subtle); font-style: italic; }
+.code .s { color: var(--luau); }
+.code .k { color: var(--ink); font-weight: 600; }
+pre.shell-cmds { box-shadow: inset 0 0 0 1px var(--edge); }
+
+/* ---------- 1. the big idea ---------- */
+.idea { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.col-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink); margin: 0 0 10px; }
+.col-label .small { font-weight: 400; }
+.col-label .arr { color: var(--muted); font-weight: 400; }
+.builds { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.builds-label { margin-top: 24px; }
+.builds img { width: 100%; height: auto; display: block; border-radius: 10px; }
+.window-label { display: block; margin: 0 0 8px; }
+
+/* ---------- 2. the window ---------- */
+.shot-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.shot { position: relative; border-radius: 12px; overflow: hidden; line-height: 0; }
+.shot img { width: 100%; height: auto; display: block; }
+.shot .pin { position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%; background: var(--pin-bg); color: var(--pin-ink); font: 700 12.5px/24px var(--f-sans); text-align: center; box-shadow: 0 0 0 3px rgba(11,11,12,0.55); transition: transform .15s; z-index: 2; }
+.shot .pin.on { transform: translate(-50%, -50%) scale(1.22); }
+.shot .region { position: absolute; border: 2px solid var(--pin-bg); border-radius: 10px; background: rgba(250,250,250,0.07); opacity: 0; transition: opacity .15s; pointer-events: none; z-index: 1; }
+.shot .region.on { opacity: 1; }
+.shot-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.shot-legend li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border-radius: 10px; cursor: default; }
+.shot-legend li:hover, .shot-legend li.on { background: var(--control); }
+.shot-legend .k { width: 24px; height: 24px; border-radius: 50%; background: var(--invert); color: var(--on-invert); font: 700 12.5px/24px var(--f-sans); text-align: center; }
+.shot-legend b { color: var(--ink); font-weight: 600; }
+.shot-legend p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; }
+.gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 18px; margin-top: 4px; }
+.thumb { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; padding: 0; margin: 0; border: 0; background: none; text-align: left; color: inherit; font: inherit; cursor: zoom-in; border-radius: 12px; }
+.thumb img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 10px; display: block; transition: transform .2s; }
+.thumb:hover img { transform: translateY(-2px); }
+.thumb b { display: block; color: var(--ink); font-weight: 600; font-size: 14.5px; line-height: 1.35; }
+.thumb .cap { font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.files-line { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.files-line code { font-size: 11.5px; }
+
+/* ---------- 3. floor plan ---------- */
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { margin-left: 9px; padding-left: 18px; border-left: 1px solid var(--edge); }
+.tree .row { display: grid; grid-template-columns: 158px minmax(0, 1fr); gap: 2px 16px; padding: 5px 0; font-size: 14.5px; line-height: 1.5; }
+.tree .p { font-family: var(--f-mono); font-size: 13.5px; color: var(--ink); white-space: nowrap; }
+.tree .d { color: var(--muted); }
+.plan { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.bars { display: grid; gap: 11px; }
+.bar-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) 58px; align-items: center; gap: 12px; font-size: 13.5px; }
+.bar-row code { background: none; padding: 0; font-size: 13px; color: var(--ink); }
+.bar-track { display: block; height: 12px; }
+.bar { display: block; height: 12px; width: max(var(--v), 2px); background: var(--muted); border-radius: 0 4px 4px 0; transition: background-color .15s; }
+.bar-row:hover .bar { background: var(--ink); }
+.bar-val { font-family: var(--f-mono); font-size: 12.5px; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- paper ---------- */
+.note { font-family: var(--f-paper); background: var(--paper); color: var(--paper-ink-2); border-radius: 14px; padding: 16px 20px 15px; box-shadow: var(--shadow-sheet); max-width: 74ch; margin: 26px 0; font-size: 15px; line-height: 1.62; }
+.note p { margin: 0 0 8px; max-width: none; }
+.note p:last-child { margin-bottom: 0; }
+.note-label { display: block; font-weight: 600; color: var(--paper-ink); font-size: 13.5px; margin-bottom: 4px; }
+.note code, .decoder code { font-family: var(--f-paper-mono); background: var(--paper-raised); border: 1px solid var(--paper-line); color: var(--paper-ink); }
+.decoder code { overflow-wrap: normal; }
+.decoder { font-family: var(--f-paper); background: var(--paper); color: var(--paper-ink-2); border-radius: 14px; box-shadow: var(--shadow-sheet); margin: 26px 0 10px; overflow-x: auto; }
+.decoder table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 14.5px; line-height: 1.5; }
+.decoder th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--paper-muted); padding: 14px 16px 10px; border-bottom: 1px solid var(--paper-divider); white-space: nowrap; }
+.decoder td { padding: 10px 16px; border-bottom: 1px solid var(--paper-divider); vertical-align: top; }
+.decoder tr:last-child td { border-bottom: 0; }
+.decoder td:first-child { white-space: nowrap; }
+.decoder td:first-child code { font-weight: 500; }
+.decoder .go { color: var(--paper-muted); }
+
+/* ---------- steps ---------- */
+.steps { list-style: none; margin: 18px 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); gap: 12px; }
+.steps.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.steps li { background: var(--panel); border-radius: 12px; padding: 15px 16px 16px; display: grid; gap: 7px; align-content: start; }
+.step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.num { width: 24px; height: 24px; border-radius: 50%; background: var(--invert); color: var(--on-invert); font: 700 12.5px/24px var(--f-sans); text-align: center; flex: none; }
+.steps p { margin: 0; font-size: 14.5px; line-height: 1.55; }
+.tag { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--muted); border: 1px solid var(--edge); border-radius: 999px; padding: 1px 9px 1px 8px; white-space: nowrap; }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.tag.audio { color: var(--ink-2); border-color: var(--audio); }
+.tag.audio::before { background: var(--audio); }
+.tag.bg { border-style: dashed; }
+.tag.bg::before { background: none; border: 1px solid var(--muted); width: 5px; height: 5px; }
+.tag.host::before { border-radius: 2px; }
+
+/* ---------- crate cards ---------- */
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 22px; }
+.card { background: var(--panel); border-radius: 14px; padding: 18px 20px 14px; min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.card h3 { margin: 0; font-family: var(--f-mono); font-size: 17px; letter-spacing: 0; }
+.card h3 .pkg { font-family: var(--f-sans); font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+.card .what { margin: 4px 0 2px; color: var(--ink-2); font-size: 15px; }
+.card .uses { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+.files { list-style: none; margin: 0; padding: 0; }
+.files li { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--hairline); font-size: 14px; line-height: 1.5; }
+.files li > code:first-child { background: none; padding: 0; color: var(--ink); font-size: 12.5px; }
+.files li.extra { color: var(--muted); }
+.shell-groups { columns: 3; column-gap: 28px; margin-top: 2px; }
+.group { break-inside: avoid; padding-top: 12px; }
+.group h4 { font-size: 13px; color: var(--subtle); font-weight: 600; margin: 0 0 2px; }
+.mini { list-style: none; margin: 0; padding: 0; font-size: 13.5px; line-height: 1.45; }
+.mini li { display: block; padding: 5px 0; border-top: 1px solid var(--hairline); }
+.mini code { background: none; padding: 0; color: var(--ink); font-size: 12.5px; }
+.mini span { display: block; color: var(--muted); }
+.sub-h { font-size: 13px; font-weight: 600; color: var(--subtle); margin: 18px 0 2px; }
+
+/* ---------- saved / safety ---------- */
+.saved { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; margin-top: 20px; }
+.saved > div { background: var(--panel); border-radius: 14px; padding: 16px 18px; min-width: 0; }
+.saved h4 { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.saved .where { font-size: 12.5px; color: var(--muted); margin: 0 0 8px; overflow-wrap: anywhere; }
+.saved ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.55; }
+.saved li { margin: 2px 0; }
+.ico { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.safety { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.safety li { background: var(--panel); border-radius: 14px; padding: 15px 18px; font-size: 14.5px; line-height: 1.55; min-width: 0; }
+.safety b { display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+.safety b::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--led-ok); flex: none; }
+
+/* ---------- tables ---------- */
+.tbl-wrap { background: var(--panel); border-radius: 14px; overflow-x: auto; margin: 16px 0 8px; }
+.tbl { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14.5px; line-height: 1.5; }
+.tbl th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--subtle); padding: 13px 16px 9px; border-bottom: 1px solid var(--edge); }
+.tbl td { padding: 10px 16px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.tbl tr:last-child td { border-bottom: 0; }
+
+/* ---------- flows of chips ---------- */
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 16px 0 8px; }
+.flow .st { background: var(--panel); border-radius: 12px; padding: 11px 14px; font-size: 14px; line-height: 1.45; min-width: 0; flex: 1 1 160px; }
+.flow .st b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 2px; }
+.flow .to { align-self: center; color: var(--muted); font-size: 18px; flex: none; }
+.reading { margin: 16px 0 8px; padding: 0; list-style: none; display: grid; gap: 8px; counter-reset: r; }
+.reading li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 14px; background: var(--panel); border-radius: 12px; padding: 13px 16px; font-size: 15px; line-height: 1.55; }
+.reading li p { margin: 0; }
+
+footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge); font-size: 13px; color: var(--muted); max-width: 90ch; }
+
+/* ---------- lightbox ---------- */
+.lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(6,6,7,0.88); display: grid; place-items: center; padding: max(56px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.lightbox figure { margin: 0; max-width: min(1254px, 100%); }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 140px); width: auto; height: auto; border-radius: 12px; display: block; margin: 0 auto; }
+.lb-cap { color: #e4e4e7; font-size: 14px; margin-top: 12px; text-align: center; }
+.lb-close { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 14px); width: 40px; height: 40px; border-radius: 50%; border: 0; background: #fafafa; color: #0b0b0c; font: 400 22px/40px var(--f-sans); cursor: pointer; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1080px) {
+  .page { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 24px 72px; }
+  .toc { position: static; background: var(--panel); border-radius: 14px; padding: 14px 16px; }
+  .toc-title { display: block; }
+  .toc .io, .toc ol::before { display: none; }
+  .toc ol { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+  .toc a { padding: 3px 0; gap: 7px; }
+  .toc .node { width: 8px; height: 8px; margin: 0; }
+  .intro { padding-top: 36px; }
+}
+@media (max-width: 900px) {
+  .idea, .shot-grid, .plan, .builds { grid-template-columns: minmax(0, 1fr); }
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shell-groups { columns: 2; }
+  .safety { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 820px) {
+  .swipe { display: block; }
+}
+@media (max-width: 720px) {
+  .steps.four { grid-template-columns: minmax(0, 1fr); }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .fig { padding: 14px; }
+  section { padding-top: 60px; }
+  .files li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 560px) {
+  .gallery { grid-template-columns: minmax(0, 1fr); }
+  .shell-groups { columns: 1; }
+  .tree .row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .bar-row { grid-template-columns: 96px minmax(0, 1fr) 52px; gap: 8px; }
+  .lede { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="page">
+
+<nav class="toc" aria-label="Contents">
+  <p class="toc-title">Contents</p>
+  <div class="io" aria-hidden="true">IN</div>
+  <ol>
+    <li><a href="#idea"><span class="node"></span>The big idea</a></li>
+    <li><a href="#window"><span class="node"></span>The window, file by file</a></li>
+    <li><a href="#map"><span class="node"></span>The floor plan</a></li>
+    <li><a href="#rust"><span class="node"></span>Rust words you'll meet</a></li>
+    <li><a href="#crates"><span class="node"></span>Seven crates</a></li>
+    <li><a href="#threads"><span class="node"></span>Three threads, one rule</a></li>
+    <li><a href="#journeys"><span class="node"></span>Four journeys</a></li>
+    <li><a href="#tour"><span class="node"></span>Crate by crate</a></li>
+    <li><a href="#shell"><span class="node"></span>The window's code</a></li>
+    <li><a href="#saved"><span class="node"></span>What's saved where</a></li>
+    <li><a href="#safety"><span class="node"></span>Safety nets</a></li>
+    <li><a href="#tools"><span class="node"></span>Borrowed code, tools, CI</a></li>
+    <li><a href="#start"><span class="node"></span>Where to start reading</a></li>
+  </ol>
+  <div class="io" aria-hidden="true">OUT</div>
+</nav>
+
+<main>
+
+<header class="intro">
+  <p class="eyebrow">Code guide · ScriptFX by FlmBus</p>
+  <h1>How the ScriptFX code fits together</h1>
+  <p class="lede">ScriptFX is an effect plugin for your DAW whose effects are small scripts. This guide tours the code the way you'd tour a building: what you see, the floor plan, the rooms, and the pipes between them. You don't need to know Rust.</p>
+  <div class="key" aria-label="How to read the pictures">
+    <span><i class="sw-audio"></i>the sound, and the thread that makes it</span>
+    <span><i class="sw-luau"></i>patch scripts (Luau)</span>
+    <span><i class="sw-rust"></i>Rust code</span>
+    <span><i class="sw-paper"></i>a plain-words note</span>
+  </div>
+  <p class="meta">Paths that start with <code>shell/</code> are in <code>crates/plugin/src/shell/</code>. Written against commit <code>2ddcbd9</code>, 29 Nov 2026.</p>
+</header>
+
+<!-- ============================================================ 1 -->
+<section id="idea">
+  <p class="eyebrow">Start here</p>
+  <h2>The big idea: scripts describe, Rust does the work</h2>
+  <p>A <strong>patch</strong> is a folder with a Luau script in it. Luau is a small, typed version of Lua, a scripting language a bit like JavaScript. The script never touches audio. It only <em>describes</em> the effect: which blocks run in which order, which knobs the DAW may automate, and what the patch's own screen looks like.</p>
+  <p>Rust reads that description once, checks it, and builds two things from it: a <strong>sound engine</strong> that runs in real time, and a <strong>window</strong>.</p>
+
+  <figure class="fig">
+    <p class="col-label">You write <span class="small">patches/tape-glow/init.luau, slightly shortened</span></p>
+<pre class="code luau"><code><span class="k">local</span> ui = require(<span class="s">"@self/ui"</span>)
+
+<span class="k">local</span> tape   = Blocks.Drive.new(<span class="s">"tape"</span>, { amount = 6, mix = 100 })
+<span class="k">local</span> tone   = Blocks.LowPass.new(<span class="s">"tone"</span>, { freq = 8000, q = 0.707 })
+<span class="k">local</span> output = Blocks.Gain.new(<span class="s">"output"</span>, { db = 0 })
+<span class="k">local</span> chain  = Chain.new { tape, tone, output }
+
+<span class="c">-- darker as it gets dirtier</span>
+<span class="k">local</span> character = Macro.new(<span class="s">"character"</span>, <span class="s">"Character"</span>, { default = 0.3 })
+  :drives(tape.params.amount, { from = 0,     to = 18 })
+  :drives(tone.params.freq,   { from = 16000, to = 2500, curve = <span class="s">"exp"</span> })
+
+<span class="k">local</span> mix_macro = Macro.new(<span class="s">"mix"</span>, <span class="s">"Mix"</span>):drives(tape.params.mix)
+<span class="k">local</span> output_macro = Macro.new(<span class="s">"output"</span>, <span class="s">"Output"</span>)
+  :drives(output.params.db, { from = -24, to = 12 })
+
+<span class="k">return</span> Patch.new(<span class="s">"Tape Glow"</span>, {
+  chain = chain,
+  macros = { character, mix_macro, output_macro },
+  theme = { colors = { accent = <span class="s">"#ff8a3d"</span>, bg = <span class="s">"#17141c"</span> }, … },
+  surface = ui.Surface.new({ character = character, … }),
+})</code></pre>
+    <p class="col-label builds-label"><span class="arr">↓</span> ScriptFX reads it once, checks it, and builds two things</p>
+        <div class="builds">
+          <svg class="dg" viewBox="0 0 460 178" role="img" aria-label="The sound engine built from Tape Glow: audio from the DAW track flows through the tape, tone and output blocks and back to the track, and the Character macro drives the tape and tone blocks.">
+            <defs>
+              <marker id="a-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+            </defs>
+            <text x="0" y="16" class="t-b">Sound engine</text>
+            <text x="0" y="34" class="t-s mono">dsp::Graph · runs in real time</text>
+            <rect x="146" y="52" width="160" height="26" rx="13" class="chip"/>
+            <text x="226" y="69" class="t-s" text-anchor="middle">Character · Macro 1</text>
+            <text x="316" y="69" class="t-s">drives two knobs</text>
+            <path d="M188 78 L119 104" class="w" marker-end="url(#a-ah)"/>
+            <path d="M246 78 L234 104" class="w" marker-end="url(#a-ah)"/>
+            <line x1="18" y1="127" x2="442" y2="127" class="w-audio"/>
+            <circle cx="12" cy="127" r="6" class="io"/>
+            <circle cx="448" cy="127" r="6" class="io"/>
+            <rect x="64" y="107" width="96" height="40" rx="12" class="n"/>
+            <text x="112" y="124" class="mono" text-anchor="middle">tape</text>
+            <text x="112" y="140" class="t-xs" text-anchor="middle">Drive</text>
+            <rect x="184" y="107" width="96" height="40" rx="12" class="n"/>
+            <text x="232" y="124" class="mono" text-anchor="middle">tone</text>
+            <text x="232" y="140" class="t-xs" text-anchor="middle">LowPass</text>
+            <rect x="304" y="107" width="96" height="40" rx="12" class="n"/>
+            <text x="352" y="124" class="mono" text-anchor="middle">output</text>
+            <text x="352" y="140" class="t-xs" text-anchor="middle">Gain</text>
+            <text x="4" y="170" class="t-s">from the track</text>
+            <text x="456" y="170" class="t-s" text-anchor="end">back to the track</text>
+          </svg>
+          <div>
+            <span class="window-label"><span class="t-b" style="color:var(--ink);font-weight:600;font-size:14px">Window</span> <span class="small">the plugin's frame, with Tape Glow's own surface inside</span></span>
+            <img src="img/window.webp" width="1254" height="1071" alt="The ScriptFX window showing the Tape Glow patch: tape reels, a VU meter and three knobs, with the plugin's top bar above and the mod dock below." loading="lazy">
+          </div>
+        </div>
+    <figcaption>Tape Glow's patch file (top) and what ScriptFX makes of it (below). The script says <em>what</em>: three blocks in a row and three knobs the DAW can see. The Rust code decides <em>how</em>: memory, timing, drawing, saving. The reels and the VU meter come from the patch's <code>ui/</code> folder, also Luau.</figcaption>
+  </figure>
+
+  <div class="note">
+    <span class="note-label">In plain words</span>
+    <p>A <strong>DAW</strong> (Reaper, Bitwig, Studio One…) is the app where you record and mix. A <strong>plugin</strong> is a small program the DAW loads onto a track, in a standard format: VST3 or CLAP. The DAW is its <strong>host</strong>. ScriptFX also runs on its own as a <strong>standalone</strong> app, which is how the screenshots in this guide were taken.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 2 -->
+<section id="window">
+  <p class="eyebrow">Start here</p>
+  <h2>The window, and which file draws each part</h2>
+  <p>Everything in the window is drawn by the <code>shell/</code> folder of the plugin crate, except the art inside the stage, which comes from the patch. Hover a row to find its part in the screenshot.</p>
+
+  <figure class="fig">
+    <div class="shot-grid">
+      <div class="shot" id="shot">
+        <img src="img/window.webp" width="1254" height="1071" alt="The ScriptFX window with numbered markers: 1 top bar, 2 notch, 3 surface switcher, 4 stage with the patch's surface, 5 macros, 6 modulators.">
+        <span class="region" data-k="1" style="left:0.3%;top:0.3%;width:99.4%;height:4.4%"></span>
+        <span class="region" data-k="2" style="left:27.4%;top:6%;width:45.4%;height:5.9%"></span>
+        <span class="region" data-k="3" style="left:85.5%;top:7.3%;width:12.4%;height:4.9%"></span>
+        <span class="region" data-k="4" style="left:1.2%;top:6.2%;width:97.6%;height:76.2%"></span>
+        <span class="region" data-k="5" style="left:1.2%;top:83.6%;width:55.6%;height:13.6%"></span>
+        <span class="region" data-k="6" style="left:58.6%;top:83.6%;width:40.3%;height:13.6%"></span>
+        <span class="pin" data-k="1" style="left:63.8%;top:2.4%">1</span>
+        <span class="pin" data-k="2" style="left:50%;top:13.4%">2</span>
+        <span class="pin" data-k="3" style="left:91.7%;top:14.2%">3</span>
+        <span class="pin" data-k="4" style="left:50%;top:52.8%">4</span>
+        <span class="pin" data-k="5" style="left:16.4%;top:85.2%">5</span>
+        <span class="pin" data-k="6" style="left:71.4%;top:85.2%">6</span>
+      </div>
+      <ol class="shot-legend">
+        <li data-k="1" tabindex="0"><span class="k">1</span><div><b>Top bar</b> <code>top_bar.rs</code><p>Opens the sheets: Patches (<code>library.rs</code>), Controls (<code>controls.rs</code>), Chat (<code>chat.rs</code>) and the gear (<code>settings.rs</code>).</p></div></li>
+        <li data-k="2" tabindex="0"><span class="k">2</span><div><b>Notch</b> <code>notch.rs</code><p>Reload with its sync LED, the snapshot selector (<code>snapshot_menu.rs</code>), save, load, bypass.</p></div></li>
+        <li data-k="3" tabindex="0"><span class="k">3</span><div><b>Surface switcher</b> <code>viewport.rs</code><p>Picks what the stage shows: the patch's surface, the chain, or the Matrix.</p></div></li>
+        <li data-k="4" tabindex="0"><span class="k">4</span><div><b>Stage</b> <code>stage.rs</code><p>The patch window. Here it shows Tape Glow's own surface: written in Luau (<code>patches/tape-glow/ui/</code>), turned into pictures by the <code>ui-components</code> crate.</p></div></li>
+        <li data-k="5" tabindex="0"><span class="k">5</span><div><b>Macros</b> <code>dock.rs</code> · <code>knob.rs</code><p>The 16 knobs the DAW can automate, 8 at a time. A patch decides what each one moves.</p></div></li>
+        <li data-k="6" tabindex="0"><span class="k">6</span><div><b>Modulators</b> <code>dock.rs</code> · <code>routing.rs</code><p>Follow, LFO 1–3 and Step. Drag a title bar onto any knob to make it move that knob.</p></div></li>
+      </ol>
+    </div>
+  </figure>
+
+  <h3>What else the window can show</h3>
+  <div class="gallery">
+    <button class="thumb" type="button" data-full="img/chain.webp" data-cap="Chain surface: Bass Helper's blocks as a tree (chain_surface.rs, chain_view.rs).">
+      <img src="img/chain.webp" width="1254" height="836" alt="The chain surface: blocks punch, fet, opto, a band split with a parallel branch, three EQs and out, on one wire from IN to OUT." loading="lazy">
+      <span><b>Chain surface</b><span class="cap">The patch's blocks as a tree, from IN to OUT. Containers such as a band split hold their own small chains.</span><span class="files-line"><code>chain_surface.rs</code><code>chain_view.rs</code></span></span>
+    </button>
+    <button class="thumb" type="button" data-full="img/modal.webp" data-cap="Block modal: the FET compressor's curve and knob pages (block_modal.rs, block_display.rs, motion.rs).">
+      <img src="img/modal.webp" width="1254" height="836" alt="A block modal for the FET compressor: a transfer curve and gain-reduction display on the left, eight knob cells on the right." loading="lazy">
+      <span><b>Block modal</b><span class="cap">Click a block and the camera zooms into it. The display on the left is computed with the same formulas as the sound.</span><span class="files-line"><code>block_modal.rs</code><code>block_display.rs</code><code>motion.rs</code></span></span>
+    </button>
+    <button class="thumb" type="button" data-full="img/matrix.webp" data-cap="Matrix: every modulation route as a table (matrix.rs).">
+      <img src="img/matrix.webp" width="1254" height="836" alt="The Matrix: a table of 14 routes with source, destination, live level, amount, curve and mode." loading="lazy">
+      <span><b>Matrix</b><span class="cap">Every modulation route in one table: who moves which knob, by how much, with which curve.</span><span class="files-line"><code>matrix.rs</code></span></span>
+    </button>
+    <button class="thumb" type="button" data-full="img/library.webp" data-cap="Patch library: one card per patch, in its own colours and fonts (library.rs, brand.rs).">
+      <img src="img/library.webp" width="1254" height="836" alt="The patch library sheet: six patch cards, each in its own colours and title font, with Tape Glow open showing its Init snapshot." loading="lazy">
+      <span><b>Patch library</b><span class="cap">One card per patch folder, painted in the patch's own colours and title font, with its snapshots inside.</span><span class="files-line"><code>library.rs</code><code>brand.rs</code></span></span>
+    </button>
+    <button class="thumb" type="button" data-full="img/chat.webp" data-cap="Chat sheet with the Listen button (chat.rs, assistant.rs, listen.rs).">
+      <img src="img/chat.webp" width="1254" height="836" alt="The chat sheet over the right side of the window, with a Listen button, a duration picker, a message field and an orange Send button." loading="lazy">
+      <span><b>Chat and Listen</b><span class="cap">Ask the AI for a new patch or a change. Listen records what the track sounds like first.</span><span class="files-line"><code>chat.rs</code><code>assistant.rs</code><code>listen.rs</code></span></span>
+    </button>
+    <button class="thumb" type="button" data-full="img/editor.webp" data-cap="Modulator editor: LFO 1's shape, rate and phase, rising from the dock (dock.rs).">
+      <img src="img/editor.webp" width="1254" height="836" alt="The modulator editor for LFO 1: a sine wave with a playhead, shape tabs, and Rate and Phase knobs, above the dock." loading="lazy">
+      <span><b>Modulator editor</b><span class="cap">Click a modulator in the dock, then again: its editor rises over the lower part of the stage.</span><span class="files-line"><code>dock.rs</code></span></span>
+    </button>
+  </div>
+  <p class="small" style="margin-top:14px">Screenshots of the standalone app at this commit, taken off-screen for this guide. Click one to see it larger.</p>
+</section>
+
+<!-- ============================================================ 3 -->
+<section id="map">
+  <p class="eyebrow">The map</p>
+  <h2>The floor plan</h2>
+  <p>The repository is a Rust <strong>workspace</strong>: one build that holds several packages, which Rust calls <strong>crates</strong>. Each crate is a folder under <code>crates/</code> with a <code>Cargo.toml</code> (its name and the libraries it needs) and a <code>src/</code> folder of code.</p>
+
+  <div class="plan">
+    <figure class="fig" style="margin-top:20px">
+      <ul class="tree" aria-label="Repository folders">
+        <li><div class="row"><span class="p">script-fx/</span><span class="d">the repository</span></div>
+          <ul>
+            <li><div class="row"><span class="p">crates/</span><span class="d">our Rust code, seven crates</span></div>
+              <ul>
+                <li><div class="row"><span class="p">patch/</span><span class="d">reads and checks patch scripts</span></div></li>
+                <li><div class="row"><span class="p">dsp/</span><span class="d">the sound engine</span></div></li>
+                <li><div class="row"><span class="p">ui-components/</span><span class="d">turns a patch's Luau UI into pictures</span></div></li>
+                <li><div class="row"><span class="p">analysis/</span><span class="d">measures recorded audio</span></div></li>
+                <li><div class="row"><span class="p">llm/</span><span class="d">the AI behind the chat</span></div></li>
+                <li><div class="row"><span class="p">plugin/</span><span class="d">the plugin and its window, the “shell”</span></div></li>
+                <li><div class="row"><span class="p">xtask/</span><span class="d">build helper that packages the plugin</span></div></li>
+              </ul>
+            </li>
+            <li><div class="row"><span class="p">patches/</span><span class="d">the six factory patches, in Luau; <code>.types/</code> holds the API's type definitions</span></div></li>
+            <li><div class="row"><span class="p">test-patches/</span><span class="d">patches used for testing, shipped with test builds</span></div></li>
+            <li><div class="row"><span class="p">vendor/</span><span class="d">five borrowed libraries, copied in and patched</span></div></li>
+            <li><div class="row"><span class="p">docs/</span><span class="d">STATUS, GLOSSARY, HISTORY and research notes</span></div></li>
+            <li><div class="row"><span class="p">.github/</span><span class="d">CI: tests and builds for Linux, Windows, macOS</span></div></li>
+            <li><div class="row"><span class="p">Cargo.toml</span><span class="d">lists the crates; points the borrowed libraries at <code>vendor/</code></span></div></li>
+            <li><div class="row"><span class="p">README.md</span><span class="d">how to build, run and write patches</span></div></li>
+          </ul>
+        </li>
+      </ul>
+    </figure>
+
+    <figure class="fig" style="margin-top:20px">
+      <p class="fig-title">Lines of code in each crate's src/</p>
+      <div class="bars" role="table" aria-label="Lines of code per crate">
+        <div class="bar-row" role="row" title="plugin: 17,624 lines, 14,467 of them in src/shell/"><span role="rowheader"><code>plugin</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:100%"></span></span><span class="bar-val" role="cell">17,624</span></div>
+        <div class="bar-row" role="row" title="dsp: 6,845 lines"><span role="rowheader"><code>dsp</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:38.8%"></span></span><span class="bar-val" role="cell">6,845</span></div>
+        <div class="bar-row" role="row" title="patch: 4,251 lines, including 1,064 of Luau"><span role="rowheader"><code>patch</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:24.1%"></span></span><span class="bar-val" role="cell">4,251</span></div>
+        <div class="bar-row" role="row" title="llm: 1,312 lines"><span role="rowheader"><code>llm</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:7.4%"></span></span><span class="bar-val" role="cell">1,312</span></div>
+        <div class="bar-row" role="row" title="ui-components: 1,066 lines"><span role="rowheader"><code>ui-components</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:6%"></span></span><span class="bar-val" role="cell">1,066</span></div>
+        <div class="bar-row" role="row" title="analysis: 714 lines"><span role="rowheader"><code>analysis</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:4.1%"></span></span><span class="bar-val" role="cell">714</span></div>
+        <div class="bar-row" role="row" title="xtask: 5 lines"><span role="rowheader"><code>xtask</code></span><span class="bar-track" role="cell"><span class="bar" style="--v:0%"></span></span><span class="bar-val" role="cell">5</span></div>
+      </div>
+      <figcaption>About 32,000 lines of our own Rust and Luau. Most of it is the window: <code>plugin/src/shell/</code> alone is 14,467 lines. <code>vendor/</code> adds 51,787 lines of other people's code that you never need to read.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ 4 -->
+<section id="rust">
+  <p class="eyebrow">Concepts</p>
+  <h2>Rust words you'll meet</h2>
+  <p>About sixteen words get you through most of this code. Rust was picked partly because it reads well for a Go developer (<code>docs/STATUS.md</code>), so the last column gives the nearest Go idea.</p>
+
+  <div class="decoder">
+    <table>
+      <thead><tr><th>Rust</th><th>In plain words</th><th>Here, for example</th><th>Nearest in Go</th></tr></thead>
+      <tbody>
+        <tr><td><code>crate</code></td><td>A package: a folder with its own <code>Cargo.toml</code>. This repo is a workspace of seven.</td><td><code>crates/dsp</code></td><td class="go">module</td></tr>
+        <tr><td><code>mod</code></td><td>A module: one file, or a folder, inside a crate.</td><td><code>mod shell;</code> loads <code>shell/mod.rs</code></td><td class="go">package</td></tr>
+        <tr><td><code>cargo</code></td><td>The tool that builds, tests and runs everything. <code>Cargo.toml</code> is its config.</td><td><code>cargo test --workspace</code></td><td class="go"><code>go</code> tool, go.mod</td></tr>
+        <tr><td><code>struct</code></td><td>A data shape with named fields.</td><td><code>struct Patch {…}</code></td><td class="go">struct</td></tr>
+        <tr><td><code>enum</code> + <code>match</code></td><td>“One of these kinds”, each kind with its own data. <code>match</code> handles every kind, and the compiler checks none is missing.</td><td><code>enum BlockKind {…}</code></td><td class="go">a tagged union; switch</td></tr>
+        <tr><td><code>trait</code></td><td>An interface: methods a type promises to have.</td><td><code>trait Fx</code>, <code>trait Backend</code></td><td class="go">interface</td></tr>
+        <tr><td><code>impl</code></td><td>Attaches methods to a type, or says it fulfils a trait.</td><td><code>impl Plugin for ScriptFx</code></td><td class="go">methods</td></tr>
+        <tr><td><code>pub</code></td><td>Visible outside its module. Without it, private.</td><td><code>pub fn load(…)</code></td><td class="go">a capitalised name</td></tr>
+        <tr><td><code>Option</code>, <code>Result</code>, <code>?</code></td><td>“Maybe a value” and “a value or an error”. <code>?</code> hands an error straight back to the caller.</td><td><code>Patch::load(&amp;dir)?</code></td><td class="go"><code>if err != nil { return err }</code></td></tr>
+        <tr><td><code>&amp;</code>, <code>&amp;mut</code>, <code>'a</code></td><td>Borrowing: reading (<code>&amp;</code>) or changing (<code>&amp;mut</code>) something you don't own. <code>'a</code> labels how long a borrow lasts; you can skip it when reading.</td><td><code>frames: &amp;mut [Frame]</code></td><td class="go">pointers, checked by the compiler</td></tr>
+        <tr><td><code>Box&lt;dyn Fx&gt;</code></td><td>“Some type that implements <code>Fx</code>”, stored on the heap.</td><td><code>Node::Fx(Box&lt;dyn Fx&gt;)</code></td><td class="go">an interface value</td></tr>
+        <tr><td><code>Arc</code></td><td>Shared ownership: several threads hold the same object; it's freed when the last one lets go.</td><td><code>Arc&lt;Shared&gt;</code></td><td class="go">what the garbage collector does</td></tr>
+        <tr><td><code>Mutex</code>, <code>RwLock</code></td><td>Locks: one user at a time, or many readers and one writer.</td><td><code>Mutex&lt;CaptureBuf&gt;</code></td><td class="go">sync.Mutex, sync.RWMutex</td></tr>
+        <tr><td>atomics</td><td>Single numbers that threads can read and write without a lock.</td><td><code>AtomicF32</code> for meters</td><td class="go">sync/atomic</td></tr>
+        <tr><td><code>#[…]</code></td><td>Attributes: labels that generate or adjust code.</td><td><code>#[derive(Params)]</code>, <code>#[test]</code></td><td class="go">struct tags, go generate</td></tr>
+        <tr><td><code>name!(…)</code></td><td>A Rust macro: code that writes code. Nothing to do with ScriptFX's macro knobs.</td><td><code>format!</code>, <code>nice_log!</code></td><td class="go">no equivalent</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">Names follow one rule: <code>snake_case</code> for functions, variables and files, <code>CamelCase</code> for types, <code>SHOUTING_CASE</code> for constants. <code>self</code> is the object a method belongs to.</p>
+</section>
+
+<!-- ============================================================ 5 -->
+<section id="crates">
+  <p class="eyebrow">Concepts</p>
+  <h2>Seven crates, and who uses whom</h2>
+  <p>Each crate has one job. An arrow points from a crate to a crate it uses; each box also names the main outside libraries it's built on.</p>
+
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x">
+      <svg class="dg" viewBox="0 0 960 552" role="img" aria-label="Crate dependencies. plugin uses llm, dsp, ui-components, analysis and patch. llm uses dsp, ui-components and patch to test-run AI-written patches. dsp and ui-components use patch. analysis uses no other crate. xtask is a separate build helper.">
+        <defs>
+          <marker id="c-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+        </defs>
+        <!-- arrows first, boxes on top -->
+        <path d="M80 96 V308" class="w" marker-end="url(#c-ah)"/>
+        <text x="88" y="150" class="t-s">sound</text>
+        <path d="M420 96 V164" class="w" marker-end="url(#c-ah)"/>
+        <text x="428" y="136" class="t-s">chat</text>
+        <path d="M600 96 V308" class="w" marker-end="url(#c-ah)"/>
+        <text x="608" y="150" class="t-s">patch UI</text>
+        <path d="M820 96 V308" class="w" marker-end="url(#c-ah)"/>
+        <text x="828" y="150" class="t-s">Listen</text>
+        <path d="M680 96 V452" class="w" marker-end="url(#c-ah)"/>
+        <text x="688" y="270" class="t-s">loads</text>
+        <path d="M240 246 V308" class="w" marker-end="url(#c-ah)"/>
+        <path d="M440 246 V308" class="w" marker-end="url(#c-ah)"/>
+        <path d="M340 246 V452" class="w" marker-end="url(#c-ah)"/>
+        <text x="348" y="281" class="t-s">test-run</text>
+        <text x="348" y="295" class="t-s">AI patches</text>
+        <path d="M170 390 V452" class="w" marker-end="url(#c-ah)"/>
+        <text x="178" y="426" class="t-s">compiles the chain</text>
+        <path d="M510 390 V452" class="w" marker-end="url(#c-ah)"/>
+        <text x="518" y="426" class="t-s">same Luau sandbox</text>
+
+        <rect x="20" y="16" width="920" height="80" rx="14" class="n"/>
+        <text x="40" y="44" class="t-name">plugin</text>
+        <text x="40" y="66">the plugin itself: talks to the DAW and owns the window, the “shell”</text>
+        <text x="40" y="85" class="t-s">built on nice-plug · iced · wgpu</text>
+        <text x="920" y="44" class="t-s mono" text-anchor="end">package name: scriptfx</text>
+
+        <rect x="190" y="168" width="300" height="78" rx="12" class="n"/>
+        <text x="210" y="194" class="t-name">llm</text>
+        <text x="210" y="214">the AI behind the chat</text>
+        <text x="210" y="234" class="t-s">built on reqwest · tokio</text>
+
+        <rect x="20" y="312" width="300" height="78" rx="12" class="n-audio"/>
+        <text x="40" y="338" class="t-name">dsp</text>
+        <text x="40" y="358">the sound engine</text>
+        <text x="40" y="378" class="t-s">built on rustfft</text>
+
+        <rect x="360" y="312" width="300" height="78" rx="12" class="n"/>
+        <text x="380" y="338" class="t-name">ui-components</text>
+        <text x="380" y="358">draws a patch's own surface</text>
+        <text x="380" y="378" class="t-s">built on resvg (SVG → pixels)</text>
+
+        <rect x="700" y="312" width="240" height="78" rx="12" class="n"/>
+        <text x="720" y="338" class="t-name">analysis</text>
+        <text x="720" y="358">measures recorded audio</text>
+        <text x="720" y="378" class="t-s">built on rustfft · ebur128</text>
+
+        <rect x="20" y="456" width="670" height="80" rx="14" class="n-luau"/>
+        <text x="40" y="482" class="t-name">patch</text>
+        <text x="40" y="503">reads and checks patch scripts; the words every crate shares: Patch, Block, Macro</text>
+        <text x="40" y="523" class="t-s">built on mlua, which runs Luau</text>
+
+        <rect x="720" y="456" width="220" height="80" rx="14" class="n-dash"/>
+        <text x="740" y="482" class="t-name">xtask</text>
+        <text x="740" y="503">packages the plugin</text>
+        <text x="740" y="523" class="t-s">a build tool, not part of it</text>
+      </svg>
+    </div>
+    <figcaption>Read it top-down: an arrow means “uses”. Nothing points up, so the lower crates never depend on the plugin or the window. <code>patch</code> (teal: it's where Luau lives) is the shared vocabulary; <code>dsp</code> (orange) makes the sound; <code>analysis</code> needs nothing else at all.</figcaption>
+  </figure>
+  <p>The layering pays off twice. The sound engine, the UI renderer and the AI's checker all read a patch through the same <code>patch</code> crate, so they can't disagree about what a patch means. And because nothing points up, the lower crates can be tested without a DAW or a window, which is what most of the 232 tests do.</p>
+</section>
+
+<!-- ============================================================ 6 -->
+<section id="threads">
+  <p class="eyebrow">Concepts</p>
+  <h2>Three threads, one rule</h2>
+  <p>A <strong>thread</strong> is a worker that runs at the same time as the others. ScriptFX does three kinds of work on separate threads, and the most important rule in the whole codebase is about the first one.</p>
+
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x">
+      <svg class="dg" viewBox="0 0 960 558" role="img" aria-label="The three kinds of thread. The DAW calls the audio thread for every buffer and opens the UI thread's window. The UI thread sends new graphs to the audio thread through a lock-free mailbox and gets old graphs back the same way; knob values go in and meters come out as shared numbers. Slow jobs run on background threads and report results the UI thread checks every frame.">
+        <defs>
+          <marker id="t-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+          <marker id="t-ah-o" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah-audio"/></marker>
+        </defs>
+
+        <!-- DAW -->
+        <rect x="16" y="16" width="124" height="528" rx="14" class="n"/>
+        <text x="78" y="46" class="t-b" text-anchor="middle">DAW</text>
+        <text x="78" y="64" class="t-s" text-anchor="middle">the host</text>
+
+        <!-- lanes -->
+        <rect x="164" y="16" width="780" height="180" rx="14" class="lane-audio"/>
+        <rect x="164" y="276" width="780" height="144" rx="14" class="lane"/>
+        <rect x="164" y="480" width="780" height="64" rx="14" class="lane-bg"/>
+
+        <!-- audio lane -->
+        <text x="184" y="44" class="t-b">Audio thread</text>
+        <text x="184" y="62" class="t-s">the DAW calls it for every buffer, e.g. every 10.7 ms</text>
+        <text x="184" y="98">Must finish in time, so it</text>
+        <text x="184" y="116">never waits: no locks, no new</text>
+        <text x="184" y="134">memory, no Lua, no files.</text>
+        <rect x="450" y="84" width="190" height="52" rx="10" class="n"/>
+        <text x="545" y="106" class="mono" text-anchor="middle">process()</text>
+        <text x="545" y="124" class="t-xs" text-anchor="middle">plugin/src/lib.rs</text>
+        <rect x="670" y="84" width="190" height="52" rx="10" class="n-audio"/>
+        <text x="765" y="106" class="mono" text-anchor="middle">Graph::process()</text>
+        <text x="765" y="124" class="t-xs" text-anchor="middle">dsp · every 32 frames</text>
+        <path d="M640 110 H667" class="w" marker-end="url(#t-ah)"/>
+        <path d="M140 176 H470 V139" class="w-audio" marker-start="url(#t-ah-o)" marker-end="url(#t-ah-o)"/>
+        <text x="190" y="167" class="t-s">audio in and out · macro automation · tempo</text>
+
+        <!-- gap 1: mailbox + shared numbers -->
+        <path d="M184 226 H214" class="w"/>
+        <text x="222" y="230" class="t-s">mailbox (lock-free queue)</text>
+        <path d="M184 250 H214" class="w-dot"/>
+        <text x="222" y="254" class="t-s">shared number (atomic)</text>
+
+        <path d="M500 330 V139" class="w-dot" marker-end="url(#t-ah)"/>
+        <text x="508" y="236" class="t-s">knob values</text>
+        <path d="M590 136 V327" class="w-dot" marker-end="url(#t-ah)"/>
+        <text x="598" y="229" class="t-s">meters, LFOs,</text>
+        <text x="598" y="243" class="t-s">recordings</text>
+        <path d="M720 330 V139" class="w" marker-end="url(#t-ah)"/>
+        <text x="728" y="236" class="t-s">new graph</text>
+        <path d="M810 136 V327" class="w" marker-end="url(#t-ah)"/>
+        <text x="818" y="229" class="t-s">old graph</text>
+        <text x="818" y="243" class="t-s">(freed here)</text>
+
+        <!-- UI lane -->
+        <text x="184" y="304" class="t-b">UI thread</text>
+        <text x="184" y="322" class="t-s">the window: up to 60 fps, idles at 10</text>
+        <rect x="450" y="330" width="190" height="56" rx="10" class="n"/>
+        <text x="545" y="353" class="t-bs" text-anchor="middle">Shell</text>
+        <text x="545" y="372" class="t-xs" text-anchor="middle">draws, handles clicks</text>
+        <rect x="670" y="330" width="190" height="56" rx="10" class="n"/>
+        <text x="765" y="353" class="t-bs" text-anchor="middle">Session</text>
+        <text x="765" y="372" class="t-xs" text-anchor="middle">loads patches, builds graphs</text>
+        <path d="M140 358 H447" class="w" marker-end="url(#t-ah)"/>
+        <text x="190" y="350" class="t-s">opens the window · track name</text>
+
+        <!-- gap 2 -->
+        <path d="M545 420 V477" class="w" marker-end="url(#t-ah)"/>
+        <text x="553" y="454" class="t-s">jobs</text>
+        <path d="M765 480 V423" class="w" marker-end="url(#t-ah)"/>
+        <text x="773" y="454" class="t-s">results, checked each frame</text>
+
+        <!-- background lane -->
+        <text x="184" y="508" class="t-b">Background</text>
+        <text x="184" y="526" class="t-s">slow jobs, side by side</text>
+        <rect x="450" y="491" width="150" height="44" rx="10" class="n"/>
+        <text x="525" y="510" class="t-bs" text-anchor="middle">AI turn</text>
+        <text x="525" y="526" class="t-xs mono" text-anchor="middle">llm::run</text>
+        <rect x="615" y="491" width="165" height="44" rx="10" class="n"/>
+        <text x="697" y="510" class="t-bs" text-anchor="middle">Listen analysis</text>
+        <text x="697" y="526" class="t-xs" text-anchor="middle">analysis · captures</text>
+        <rect x="795" y="491" width="135" height="44" rx="10" class="n"/>
+        <text x="862" y="510" class="t-bs" text-anchor="middle">File dialogs</text>
+        <text x="862" y="526" class="t-xs mono" text-anchor="middle">dialog.rs</text>
+      </svg>
+    </div>
+    <figcaption>Everything that crosses into or out of the audio thread goes through one of two kinds of pipe. Whole objects (a freshly compiled graph) go through a mailbox; single values (a knob position, a meter level) are shared numbers. Neither ever makes the audio thread wait.</figcaption>
+  </figure>
+
+  <div class="note">
+    <span class="note-label">Why so strict?</span>
+    <p>The DAW asks for the next slice of audio every few milliseconds, like a live radio broadcast. If the audio thread ever stopped to wait, for a lock, for the memory system or for a script, you would hear a click or a dropout. So the other threads never hand it anything directly. They drop whole objects in a mailbox it checks at the start of each buffer, or write single numbers it can glance at any time.</p>
+    <p>In the code, the mailbox is an <code>rtrb</code> ring buffer inside <code>Shared</code> (<code>plugin/src/lib.rs</code>). The shared numbers are atomics such as the graph's <code>free</code> values, the meters and the modulator outputs.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 7 -->
+<section id="journeys">
+  <p class="eyebrow">How it moves</p>
+  <h2>Four journeys through the code</h2>
+  <p>Following one action from start to end is the quickest way to see how the parts connect. Each step is tagged with the thread it runs on.</p>
+
+  <h3>1 · From script to sound: loading a patch</h3>
+  <ol class="steps">
+    <li><div class="step-head"><span class="num">1</span><span class="tag">UI thread</span></div><h4>You pick a patch</h4><p>The library (<code>library.rs</code>) asks <code>Session::load</code> in <code>shell/session.rs</code>. When the DAW opens a project, <code>activate()</code> in <code>plugin/src/lib.rs</code> does the same before any audio plays.</p></li>
+    <li><div class="step-head"><span class="num">2</span><span class="tag">UI thread</span></div><h4>The script runs in a sandbox</h4><p><code>patch/src/runtime.rs</code> runs <code>init.luau</code> after <code>prelude.luau</code>, the Luau file that defines <code>Blocks</code>, <code>Macro</code>, <code>Chain</code> and <code>Patch</code> and checks every option.</p></li>
+    <li><div class="step-head"><span class="num">3</span><span class="tag">UI thread</span></div><h4>It becomes plain data</h4><p><code>Patch::load</code> copies the result into Rust: a <code>Patch</code> with params, macros, a chain of <code>BlockSpec</code>s and a theme. Lua's part is over.</p></li>
+    <li><div class="step-head"><span class="num">4</span><span class="tag">UI thread</span></div><h4>The chain is compiled</h4><p><code>Graph::build</code> in <code>dsp/src/lib.rs</code> turns each block into a node and reserves all its memory now: delay lines, filter state, buffers.</p></li>
+    <li><div class="step-head"><span class="num">5</span><span class="tag">UI thread</span></div><h4>Into the mailbox</h4><p><code>Shared::publish</code> pushes the new graph into the lock-free queue. The UI thread is done and goes back to drawing.</p></li>
+    <li><div class="step-head"><span class="num">6</span><span class="tag audio">audio thread</span></div><h4>Swapped between two buffers</h4><p><code>process()</code> takes the new graph before its next buffer. If only routing changed, <code>Graph::adopt</code> carries over echo tails and LFO positions so nothing clicks. The old graph goes back to be freed.</p></li>
+  </ol>
+  <div class="note">
+    <span class="note-label">Hot reload</span>
+    <p>About every 400 ms the session checks the patch folder's timestamps. When a file changed, steps 2 to 6 run again. If the new version has an error, the old graph keeps playing and the error shows as a card in the window.</p>
+  </div>
+
+  <h3>2 · From script to pixels: a patch's own surface</h3>
+  <p>A patch surface is made of <strong>components</strong>: Luau functions that return shapes (<code>SVG.rect</code>, <code>SVG.text</code>, child components). Drawing all of them every frame would be slow, so each component keeps its last picture and redraws only when its inputs change.</p>
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x">
+      <svg class="dg" viewBox="0 0 960 226" role="img" aria-label="Each frame the stage passes knob values, meters, mouse and time to the UI engine. Each component checks whether its inputs changed. If not, it reuses its image from last time. If so, its Luau render function returns shapes, resvg rasterises the SVG into pixels, and the layer images go to the GPU. A click travels back: the engine finds the component under the mouse and the shell changes its knob.">
+        <defs>
+          <marker id="p-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+        </defs>
+        <path d="M872 94 V44 H96 V91" class="w-dash" marker-end="url(#p-ah)"/>
+        <text x="484" y="36" class="t-s" text-anchor="middle">a click goes back: Ui::hit finds the component under the mouse, the shell changes its knob</text>
+
+        <rect x="16" y="94" width="160" height="64" rx="12" class="n"/>
+        <text x="96" y="116" class="t-bs" text-anchor="middle">Inputs</text>
+        <text x="96" y="133" class="t-xs" text-anchor="middle">values, meters, mouse</text>
+        <text x="96" y="148" class="t-xs mono" text-anchor="middle">stage.rs</text>
+
+        <polygon points="290,88 352,126 290,164 228,126" class="n"/>
+        <text x="290" y="130" class="t-bs" text-anchor="middle">changed?</text>
+
+        <rect x="400" y="94" width="160" height="64" rx="12" class="n-luau"/>
+        <text x="480" y="116" class="t-bs mono" text-anchor="middle">render(props)</text>
+        <text x="480" y="133" class="t-xs" text-anchor="middle">Luau returns shapes</text>
+        <text x="480" y="148" class="t-xs mono" text-anchor="middle">ui/*.luau</text>
+
+        <rect x="606" y="94" width="160" height="64" rx="12" class="n"/>
+        <text x="686" y="116" class="t-bs" text-anchor="middle">Rasterise</text>
+        <text x="686" y="133" class="t-xs" text-anchor="middle">SVG → pixels</text>
+        <text x="686" y="148" class="t-xs mono" text-anchor="middle">resvg</text>
+
+        <rect x="800" y="94" width="144" height="64" rx="12" class="n"/>
+        <text x="872" y="116" class="t-bs" text-anchor="middle">Layer images</text>
+        <text x="872" y="133" class="t-xs" text-anchor="middle">one per component</text>
+        <text x="872" y="148" class="t-xs" text-anchor="middle">iced → GPU</text>
+
+        <path d="M176 126 H225" class="w" marker-end="url(#p-ah)"/>
+        <path d="M352 126 H397" class="w" marker-end="url(#p-ah)"/>
+        <text x="374" y="117" class="t-s" text-anchor="middle">yes</text>
+        <path d="M560 126 H603" class="w" marker-end="url(#p-ah)"/>
+        <text x="583" y="117" class="t-s" text-anchor="middle">SVG</text>
+        <path d="M766 126 H797" class="w" marker-end="url(#p-ah)"/>
+        <path d="M290 164 V214 H872 V161" class="w" marker-end="url(#p-ah)"/>
+        <text x="300" y="206" class="t-s">no: reuse the image from last time (most components, most frames)</text>
+        <text x="686" y="180" class="t-xs" text-anchor="middle">only when the SVG changed</text>
+      </svg>
+    </div>
+    <figcaption>The engine is <code>Ui</code> in <code>crates/ui-components/src/lib.rs</code>; the shell's <code>stage.rs</code> calls it once per frame. A component that fails draws a red box with its error, and the rest of the surface keeps working.</figcaption>
+  </figure>
+
+  <h3>3 · Turning a knob</h3>
+  <p>There are two kinds of knob. A <strong>param</strong> is a block's own knob and belongs to the patch. A <strong>macro</strong> is one of 16 knobs the DAW can see and automate. They take different roads to the same place.</p>
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x">
+      <svg class="dg" viewBox="0 0 960 248" role="img" aria-label="Two roads to the sound. A block knob: your drag goes to Session::set_free, which writes a shared number in the playing graph; it is also saved in the DAW project. A macro: your drag or DAW automation moves a host parameter, which process() hands to the graph. Both meet in Graph::process on the audio thread, which glides to the new value over 20 ms.">
+        <defs>
+          <marker id="k-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+          <marker id="k-ah-o" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah-audio"/></marker>
+        </defs>
+        <rect x="628" y="16" width="316" height="216" rx="14" class="lane-audio"/>
+        <text x="648" y="42" class="t-b">Audio thread</text>
+
+        <path d="M306 60 V34" class="w" marker-end="url(#k-ah)"/>
+        <text x="316" y="38" class="t-s">also saved in the DAW project</text>
+
+        <rect x="16" y="60" width="160" height="52" rx="12" class="n"/>
+        <text x="96" y="82" class="t-bs" text-anchor="middle">Drag a block knob</text>
+        <text x="96" y="99" class="t-xs mono" text-anchor="middle">knob.rs · stage.rs</text>
+        <rect x="216" y="60" width="180" height="52" rx="12" class="n"/>
+        <text x="306" y="82" class="t-bs mono" text-anchor="middle">Session::set_free</text>
+        <text x="306" y="99" class="t-xs mono" text-anchor="middle">shell/session.rs</text>
+        <rect x="436" y="60" width="160" height="52" rx="12" class="n"/>
+        <text x="516" y="82" class="t-bs" text-anchor="middle">Shared number</text>
+        <text x="516" y="99" class="t-xs" text-anchor="middle">in the playing graph</text>
+
+        <rect x="16" y="164" width="160" height="52" rx="12" class="n"/>
+        <text x="96" y="186" class="t-bs" text-anchor="middle">Turn a macro</text>
+        <text x="96" y="203" class="t-xs" text-anchor="middle">or DAW automation</text>
+        <rect x="216" y="164" width="180" height="52" rx="12" class="n"/>
+        <text x="306" y="186" class="t-bs" text-anchor="middle">Host parameter</text>
+        <text x="306" y="203" class="t-xs" text-anchor="middle">Macro 1–16 · nice-plug</text>
+        <rect x="436" y="164" width="160" height="52" rx="12" class="n"/>
+        <text x="516" y="186" class="t-bs mono" text-anchor="middle">process()</text>
+        <text x="516" y="203" class="t-xs" text-anchor="middle">hands over all 16</text>
+
+        <path d="M176 86 H213" class="w" marker-end="url(#k-ah)"/>
+        <path d="M396 86 H433" class="w" marker-end="url(#k-ah)"/>
+        <path d="M176 190 H213" class="w" marker-end="url(#k-ah)"/>
+        <path d="M396 190 H433" class="w" marker-end="url(#k-ah)"/>
+        <path d="M596 86 H632 V120 H657" class="w-dot" marker-end="url(#k-ah)"/>
+        <path d="M596 190 H632 V156 H657" class="w" marker-end="url(#k-ah)"/>
+
+        <rect x="660" y="104" width="170" height="68" rx="12" class="n-audio"/>
+        <text x="745" y="128" class="t-bs mono" text-anchor="middle">Graph::process()</text>
+        <text x="745" y="146" class="t-xs" text-anchor="middle">reads it every 32 frames,</text>
+        <text x="745" y="161" class="t-xs" text-anchor="middle">glides over 20 ms</text>
+        <path d="M830 138 H920" class="w-audio" marker-end="url(#k-ah-o)"/>
+        <text x="876" y="128" class="t-s" text-anchor="middle">you hear it</text>
+      </svg>
+    </div>
+  </figure>
+  <p>Knobs can also be moved by <strong>routes</strong>: a macro or a modulator (an LFO, say) moving a knob. Every route adds a share of the knob's travel to the knob's own value, the way the synth Serum does it:</p>
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x narrow">
+      <svg class="dg" viewBox="0 0 960 136" role="img" aria-label="A knob's value: its own base at 40 percent, plus 15 percent from Macro 1, while LFO 1 swings it by plus or minus 10 percent. Right now it plays at 60 percent.">
+        <rect x="60" y="62" width="840" height="8" rx="4" class="track"/>
+        <rect x="396" y="62" width="126" height="8" class="bar-mod"/>
+        <path d="M438 52 V44 H606 V52" class="w"/>
+        <text x="614" y="48" class="t-s">LFO 1 swings it ±10%</text>
+        <circle cx="396" cy="66" r="7" class="dot-base"/>
+        <text x="396" y="32" class="t-s" text-anchor="middle">base 40% (the knob itself)</text>
+        <circle cx="564" cy="66" r="6.5" class="dot-live"/>
+        <text x="459" y="96" class="t-s" text-anchor="middle">+15% from Macro 1</text>
+        <text x="572" y="96" class="t-s">plays now: 60%</text>
+        <text x="60" y="124" class="t-xs" text-anchor="middle">0%</text>
+        <text x="480" y="124" class="t-xs" text-anchor="middle">50%</text>
+        <text x="900" y="124" class="t-xs" text-anchor="middle">100%</text>
+      </svg>
+    </div>
+    <figcaption>The sum is clamped to 0–100%, and only then does the knob's scale turn it into Hz or dB. The audio thread computes this in <code>Graph::process</code>; <code>Patch::compute_params</code> does the same math so the window can draw the range arcs and live dots.</figcaption>
+  </figure>
+
+  <h3>4 · Listen, then ask the AI</h3>
+  <ol class="steps four">
+    <li><div class="step-head"><span class="num">1</span><span class="tag">UI thread</span></div><h4>You click Listen</h4><p>In the chat sheet (<code>chat.rs</code>). <code>Shared::start_listen</code> arms a recording of 10, 20 or 30 seconds.</p></li>
+    <li><div class="step-head"><span class="num">2</span><span class="tag audio">audio thread</span></div><h4>The audio is recorded</h4><p>Once the input is louder than −50 dBFS, <code>capture_block</code> copies the chain's input and output into a buffer reserved in advance, skipping silence. It only ever tries a lock, so it never waits.</p></li>
+    <li><div class="step-head"><span class="num">3</span><span class="tag bg">background</span></div><h4>Analysed and saved</h4><p><code>listen.rs</code> starts a thread: <code>analysis::analyze</code> measures both streams, and <code>captures::save</code> writes the WAV files and <code>analysis.json</code>.</p></li>
+    <li><div class="step-head"><span class="num">4</span><span class="tag">UI thread</span></div><h4>A digest goes into the chat</h4><p>One line per stream, attached to your next message: <code>−18.4 LUFS · peak −4.5 dBTP · tilt −3.0 dB/oct · low-heavy · …</code></p></li>
+  </ol>
+  <p>Then you type a request such as “make it darker”. The AI never edits your patch directly. Its answer is tested first:</p>
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x">
+      <svg class="dg" viewBox="0 0 960 282" role="img" aria-label="One chat turn. Your message, the patch files, its values and the capture digest go to the model: the Claude Code CLI or an OpenAI-style API. Its answer is written to a staged copy, then checked: loaded, rendered, noise played through it, types checked. If it passes, it is applied with a backup and can be undone. If not, the problems go back to the model, at most twice.">
+        <defs>
+          <marker id="l-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+          <marker id="l-ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah-ok"/></marker>
+        </defs>
+        <path d="M226 82 V70 H816 V82" class="w-dash"/>
+        <text x="521" y="60" class="t-s" text-anchor="middle">on a worker thread (llm/src/turn.rs), so the window keeps drawing</text>
+
+        <rect x="16" y="100" width="170" height="70" rx="12" class="n"/>
+        <text x="101" y="123" class="t-bs" text-anchor="middle">Your message</text>
+        <text x="101" y="141" class="t-xs" text-anchor="middle">+ patch files, values,</text>
+        <text x="101" y="157" class="t-xs" text-anchor="middle">+ capture digest</text>
+        <rect x="226" y="100" width="170" height="70" rx="12" class="n"/>
+        <text x="311" y="123" class="t-bs" text-anchor="middle">The model</text>
+        <text x="311" y="141" class="t-xs" text-anchor="middle">Claude Code CLI, or</text>
+        <text x="311" y="157" class="t-xs" text-anchor="middle">any OpenAI-style API</text>
+        <rect x="436" y="100" width="170" height="70" rx="12" class="n"/>
+        <text x="521" y="123" class="t-bs" text-anchor="middle">Staged copy</text>
+        <text x="521" y="141" class="t-xs" text-anchor="middle">its files go to a</text>
+        <text x="521" y="157" class="t-xs" text-anchor="middle">scratch folder first</text>
+        <rect x="646" y="100" width="170" height="70" rx="12" class="n"/>
+        <text x="731" y="123" class="t-bs" text-anchor="middle">Check</text>
+        <text x="731" y="141" class="t-xs" text-anchor="middle">load · render · noise</text>
+        <text x="731" y="157" class="t-xs" text-anchor="middle">through the DSP · types</text>
+        <rect x="856" y="100" width="88" height="70" rx="12" class="n"/>
+        <text x="900" y="123" class="t-bs" text-anchor="middle">Apply</text>
+        <text x="900" y="141" class="t-xs" text-anchor="middle">backup,</text>
+        <text x="900" y="157" class="t-xs" text-anchor="middle">reload, Undo</text>
+
+        <path d="M186 135 H223" class="w" marker-end="url(#l-ah)"/>
+        <path d="M396 135 H433" class="w" marker-end="url(#l-ah)"/>
+        <path d="M606 135 H643" class="w" marker-end="url(#l-ah)"/>
+        <path d="M816 135 H853" class="w-ok" marker-end="url(#l-ah-ok)"/>
+        <text x="834" y="126" class="t-ok" text-anchor="middle">✓</text>
+
+        <text x="101" y="194" class="t-xs mono" text-anchor="middle">chat.rs · prompt.rs</text>
+        <text x="311" y="194" class="t-xs mono" text-anchor="middle">claude.rs · http.rs</text>
+        <text x="521" y="194" class="t-xs mono" text-anchor="middle">workspace.rs</text>
+        <text x="731" y="194" class="t-xs mono" text-anchor="middle">check.rs</text>
+        <text x="900" y="194" class="t-xs mono" text-anchor="middle">session.rs</text>
+
+        <path d="M690 170 V238 H380 V173" class="w" marker-end="url(#l-ah)"/>
+        <text x="535" y="260" class="t-s" text-anchor="middle">problems go back to the model, at most 2 repairs; after that nothing changes</text>
+      </svg>
+    </div>
+    <figcaption>The check (<code>llm/src/check.rs</code>) loads the patch, renders its surface at three settings, plays a second of noise through the sound engine three times looking for silence-breaking errors or dangerous levels, and runs <code>luau-lsp</code> for type errors. Only the window's own thread applies a change, with a backup in <code>history/</code>.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 8 -->
+<section id="tour">
+  <p class="eyebrow">Reference</p>
+  <h2>Crate by crate</h2>
+  <p>Every file, one line each. Each crate also has a <code>tests/</code> folder for tests and an <code>examples/</code> folder of small programs you can run on their own.</p>
+
+  <div class="cards">
+    <article class="card">
+      <h3>patch</h3>
+      <p class="what">Reads and checks patch scripts; the vocabulary everyone shares.</p>
+      <p class="uses">Uses no other crate · runs Luau through mlua</p>
+      <ul class="files">
+        <li><code>lib.rs</code><span>The <code>Patch</code> and its parts: params, macros, modulation, theme. <code>Patch::load</code>.</span></li>
+        <li><code>runtime.rs</code><span>The sandbox: a locked-down Luau with a memory cap and a step budget.</span></li>
+        <li><code>prelude.luau</code><span>The patch API, written in Luau: <code>Blocks</code>, <code>Macro</code>, <code>Chain</code>, <code>Patch</code>. Checks every option.</span></li>
+        <li><code>ui_prelude.luau</code><span>The UI API: <code>Component.define</code>, <code>SVG.*</code>.</span></li>
+        <li><code>chain.rs</code><span>All 54 block types as plain data (<code>BlockSpec</code>, <code>BlockKind</code>).</span></li>
+        <li><code>routes.rs</code><span>Modulation routes as one list, and your edits to them (<code>ModEdits</code>).</span></li>
+        <li><code>choices.rs</code><span>Block settings that aren't knobs: linear phase, ping-pong, LFO shape.</span></li>
+        <li><code>locale.rs</code><span>Stops “0.5” turning into “0,5” in hosts set to German.</span></li>
+        <li class="extra"><code>tests/</code><span><code>typecheck.rs</code> runs luau-lsp on every patch; <code>block_docs.rs</code> checks every block is documented.</span></li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>dsp</h3>
+      <p class="what">The sound engine.</p>
+      <p class="uses">Uses <code>patch</code> · FFTs from rustfft</p>
+      <ul class="files">
+        <li><code>lib.rs</code><span><code>Graph</code>: builds the node tree and runs it 32 frames at a time. Also the small blocks and the containers: band split, parallel, mid/side, feedback.</span></li>
+        <li><code>fx/</code><span>The bigger blocks, one file per category: distortion, dynamics, filter, modulation, pitch, rhythm, space, utility. Each implements the <code>Fx</code> trait.</span></li>
+        <li><code>modulators.rs</code><span>Follow, LFO and Step.</span></li>
+        <li><code>oversample.rs</code><span>Runs a block at 2–8× the sample rate, so distortion doesn't alias.</span></li>
+        <li><code>linear.rs</code><span>Linear-phase EQs and filters, by FFT convolution.</span></li>
+        <li><code>taps.rs</code><span>Live data for the open block's display, recorded only while you look.</span></li>
+        <li><code>preview.rs</code><span>The curves the displays draw, from the same formulas as the sound.</span></li>
+        <li class="extra"><code>tests/</code><span><code>blocks.rs</code> measures one property per block; <code>no_alloc.rs</code> proves processing never asks for memory. <code>examples/bench.rs</code> measures CPU cost.</span></li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>ui-components</h3>
+      <p class="what">Turns a patch's Luau UI into pictures.</p>
+      <p class="uses">Uses <code>patch</code> · SVG rendering from resvg</p>
+      <ul class="files">
+        <li><code>lib.rs</code><span><code>Ui</code>: builds the component tree, re-renders only what changed, rasterises, finds what's under the mouse.</span></li>
+        <li><code>glyph_font.rs</code><span>Fonts made of pictures (SVG fonts, bitmap fonts) for patch titles.</span></li>
+        <li class="extra"><code>examples/</code><span><code>render.rs</code> draws a patch's surface to a PNG with no plugin at all; <code>stress.rs</code> loads it hard.</span></li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>analysis</h3>
+      <p class="what">Measures recorded audio.</p>
+      <p class="uses">Uses no other crate · rustfft, ebur128 (loudness)</p>
+      <ul class="files">
+        <li><code>lib.rs</code><span><code>analyze()</code>: loudness (LUFS, true peak), spectrum, dynamics, stereo, pitch, as JSON. <code>digest()</code>: the one-line summary.</span></li>
+        <li class="extra"><code>examples/</code><span><code>analyze.rs</code> analyses a WAV file from the terminal.</span></li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>llm</h3>
+      <p class="what">The AI behind the chat.</p>
+      <p class="uses">Uses <code>patch</code>, <code>dsp</code>, <code>ui-components</code> · HTTP from reqwest</p>
+      <ul class="files">
+        <li><code>lib.rs</code><span>The <code>Backend</code> trait: one request in, the model's JSON answer out.</span></li>
+        <li><code>turn.rs</code><span>One chat turn: ask, stage, check, repair at most twice.</span></li>
+        <li><code>prompt.rs</code><span>What the model is told, and the shape its answer must have.</span></li>
+        <li><code>check.rs</code><span>Is a patch good? Load, render, noise through the DSP, luau-lsp.</span></li>
+        <li><code>workspace.rs</code><span>Staging in a copy, committing with a backup, undo.</span></li>
+        <li><code>claude.rs</code><span>Backend: the Claude Code CLI you have installed and logged in.</span></li>
+        <li><code>http.rs</code><span>Backend: any OpenAI-compatible API. Its key lives in the OS keychain.</span></li>
+        <li class="extra"><code>examples/</code><span><code>ask.rs</code> talks to the AI from a terminal, no plugin needed.</span></li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>xtask</h3>
+      <p class="what">The build helper.</p>
+      <p class="uses">Uses nice-plug-xtask · not part of the plugin</p>
+      <ul class="files">
+        <li><code>main.rs</code><span>Five lines. <code>cargo xtask bundle scriptfx --release</code> makes <code>ScriptFX.vst3</code> and <code>ScriptFX.clap</code>.</span></li>
+      </ul>
+    </article>
+
+    <article class="card wide">
+      <h3>plugin <span class="pkg">package name scriptfx</span></h3>
+      <p class="what">The plugin itself and its window.</p>
+      <p class="uses">Uses every crate above · nice-plug (plugin formats), iced (UI), wgpu (GPU)</p>
+      <p class="sub-h">crates/plugin/src/</p>
+      <ul class="files">
+        <li><code>lib.rs</code><span><code>ScriptFx</code>, the object the DAW talks to (<code>activate</code>, <code>process</code>). <code>FxParams</code>, what the project saves. <code>Shared</code>, what the threads share. Installs the factory patches.</span></li>
+        <li><code>main.rs</code><span>The standalone app, for running without a DAW.</span></li>
+        <li><code>assistant.rs</code><span>The chat's state and its AI worker thread.</span></li>
+        <li><code>listen.rs</code><span>Listen: capture, background analysis, result.</span></li>
+        <li><code>captures.rs</code><span>Where captures live on disk, and how they're read back.</span></li>
+        <li><code>snapshots.rs</code><span>Saved sounds of a patch, as JSON files.</span></li>
+        <li><code>user_settings.rs</code><span><code>settings.json</code>: UI scale, theme, graphics quality, AI choice.</span></li>
+        <li><code>dialog.rs</code><span>Native open and save dialogs, without freezing the window.</span></li>
+        <li><code>diag.rs</code><span>Diagnostics: a log file, the cost of every frame, a heartbeat every 10 s.</span></li>
+      </ul>
+      <p class="sub-h">crates/plugin/src/shell/ · the window, 41 files</p>
+      <div class="shell-groups">
+        <div class="group"><h4>Frame and layout</h4><ul class="mini">
+          <li><code>mod.rs</code><span>the Shell: state, routes every message</span></li>
+          <li><code>top_bar.rs</code><span>wordmark and sheet buttons</span></li>
+          <li><code>notch.rs</code><span>reload, snapshots, bypass</span></li>
+          <li><code>snapshot_menu.rs</code><span>recall, save as, rename, delete</span></li>
+          <li><code>viewport.rs</code><span>which surface shows; the switcher</span></li>
+          <li><code>stage.rs</code><span>the patch window and its mouse input</span></li>
+          <li><code>dock.rs</code><span>macros, modulators, modulator editor</span></li>
+          <li><code>sheet.rs</code> · <code>slide.rs</code><span>paper sheets, sliding in</span></li>
+          <li><code>tabs.rs</code><span>tab bars with a sliding highlight</span></li>
+          <li><code>empty.rs</code> · <code>passive.rs</code><span>no patch loaded; passive mode</span></li>
+        </ul></div>
+        <div class="group"><h4>Surfaces</h4><ul class="mini">
+          <li><code>default_surface.rs</code><span>macros as knobs, for patches without a surface</span></li>
+          <li><code>chain_surface.rs</code><span>the chain and its open modal</span></li>
+          <li><code>chain_view.rs</code><span>draws the block tree</span></li>
+          <li><code>block_modal.rs</code><span>one block, grown into a modal</span></li>
+          <li><code>block_display.rs</code> + <code>block_display/</code><span>the modal's pictures, from knobs and live audio</span></li>
+          <li><code>block_groups.rs</code><span>pages of knobs in the modal</span></li>
+          <li><code>choice.rs</code><span>settings that aren't knobs</span></li>
+          <li><code>matrix.rs</code><span>every route as a table</span></li>
+        </ul></div>
+        <div class="group"><h4>Sheets</h4><ul class="mini">
+          <li><code>library.rs</code><span>patch cards and their snapshots</span></li>
+          <li><code>chat.rs</code><span>the chat and the Listen button</span></li>
+          <li><code>controls.rs</code><span>macros and params as a list</span></li>
+          <li><code>settings.rs</code><span>theme, size, quality, AI</span></li>
+        </ul></div>
+        <div class="group"><h4>Knobs and input</h4><ul class="mini">
+          <li><code>knob.rs</code><span>the knob widgets</span></li>
+          <li><code>entry.rs</code><span>type a value (right-click a knob)</span></li>
+          <li><code>meta_menu.rs</code><span>a route's menu</span></li>
+          <li><code>routing.rs</code><span>route colours; dragging a source onto a knob</span></li>
+          <li><code>pointer_lock.rs</code><span>the pointer stays put while you drag</span></li>
+          <li><code>hide_cursor.rs</code> · <code>press.rs</code><span>cursor while dragging; a click closes menus</span></li>
+        </ul></div>
+        <div class="group"><h4>Motion and rendering</h4><ul class="mini">
+          <li><code>motion.rs</code> · <code>zoom.rs</code><span>the camera flying into a block</span></li>
+          <li><code>backdrop.rs</code><span>what the blur applies to</span></li>
+          <li><code>quality.rs</code><span>frame rate, idle mode, graphics levels</span></li>
+        </ul></div>
+        <div class="group"><h4>Plumbing</h4><ul class="mini">
+          <li><code>session.rs</code><span>patches, hot reload, values; no drawing</span></li>
+          <li><code>theme.rs</code><span>colours, fonts, widget styles</span></li>
+          <li><code>icons.rs</code> · <code>brand.rs</code><span>stroke icons; patch logos and title fonts</span></li>
+        </ul></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ============================================================ 9 -->
+<section id="shell">
+  <p class="eyebrow">Reference</p>
+  <h2>How the window's code is organised</h2>
+  <p>The window is built with <strong>iced</strong>, a UI toolkit that runs everything through one loop. Each part of the window keeps its own state and its own list of messages, an <code>update</code> function that changes the state when a message arrives, and a <code>view</code> function that describes what to draw.</p>
+  <figure class="fig">
+    <p class="swipe">↔ Swipe sideways to see the whole picture.</p>
+    <div class="scroll-x">
+      <svg class="dg" viewBox="0 0 960 290" role="img" aria-label="Left: the iced loop. State is drawn by view(); a click becomes a Message; update() changes the state. Right: the Shell routes each message to the section it belongs to, such as dock.rs, and the section reports back with an Event. Sections never call each other directly.">
+        <defs>
+          <marker id="s-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ah"/></marker>
+        </defs>
+        <rect x="40" y="40" width="150" height="56" rx="12" class="n"/>
+        <text x="115" y="64" class="t-bs" text-anchor="middle">State</text>
+        <text x="115" y="82" class="t-xs" text-anchor="middle">the section's fields</text>
+        <rect x="250" y="40" width="150" height="56" rx="12" class="n"/>
+        <text x="325" y="64" class="t-bs mono" text-anchor="middle">view()</text>
+        <text x="325" y="82" class="t-xs" text-anchor="middle">what to draw</text>
+        <rect x="250" y="196" width="150" height="56" rx="12" class="n"/>
+        <text x="325" y="220" class="t-bs" text-anchor="middle">Message</text>
+        <text x="325" y="238" class="t-xs" text-anchor="middle">e.g. a click, a frame tick</text>
+        <rect x="40" y="196" width="150" height="56" rx="12" class="n"/>
+        <text x="115" y="220" class="t-bs mono" text-anchor="middle">update()</text>
+        <text x="115" y="238" class="t-xs" text-anchor="middle">changes the state</text>
+        <path d="M190 68 H247" class="w" marker-end="url(#s-ah)"/>
+        <text x="218" y="60" class="t-s" text-anchor="middle">draws</text>
+        <path d="M325 96 V193" class="w" marker-end="url(#s-ah)"/>
+        <text x="333" y="149" class="t-s">you act</text>
+        <path d="M250 224 H193" class="w" marker-end="url(#s-ah)"/>
+        <text x="221" y="216" class="t-s" text-anchor="middle">arrives</text>
+        <path d="M115 196 V99" class="w" marker-end="url(#s-ah)"/>
+        <text x="107" y="149" class="t-s" text-anchor="end">new state</text>
+
+        <rect x="480" y="24" width="460" height="72" rx="14" class="n"/>
+        <text x="500" y="52" class="t-b">Shell</text>
+        <text x="548" y="52" class="t-s mono">shell/mod.rs</text>
+        <text x="500" y="76" class="t-s">routes every message; owns what several sections share</text>
+
+        <rect x="480" y="196" width="160" height="56" rx="12" class="n"/>
+        <text x="560" y="220" class="t-bs mono" text-anchor="middle">dock.rs</text>
+        <text x="560" y="238" class="t-xs" text-anchor="middle">state · update · view</text>
+        <rect x="680" y="196" width="120" height="56" rx="12" class="n"/>
+        <text x="740" y="220" class="t-bs mono" text-anchor="middle">chat.rs</text>
+        <text x="740" y="238" class="t-xs" text-anchor="middle">same pattern</text>
+        <rect x="830" y="196" width="110" height="56" rx="12" class="n"/>
+        <text x="885" y="220" class="t-bs mono" text-anchor="middle">matrix.rs</text>
+        <text x="885" y="238" class="t-xs" text-anchor="middle">…and 20 more</text>
+
+        <path d="M500 96 V193" class="w" marker-end="url(#s-ah)"/>
+        <text x="508" y="140" class="t-s">Message::Dock(…)</text>
+        <path d="M610 196 V99" class="w" marker-end="url(#s-ah)"/>
+        <text x="602" y="172" class="t-s" text-anchor="end">Event</text>
+        <path d="M644 224 H676" class="w-dash"/>
+        <line x1="654" y1="218" x2="666" y2="230" class="x"/>
+        <line x1="666" y1="218" x2="654" y2="230" class="x"/>
+        <text x="660" y="276" class="t-s" text-anchor="middle">never directly</text>
+      </svg>
+    </div>
+    <figcaption>A section never reaches into another one. It reports an <code>Event</code> up to the Shell, and the Shell decides what happens next. That's why <code>shell/mod.rs</code> is the longest file in the window: it's the switchboard.</figcaption>
+  </figure>
+  <p>Once per frame a <code>Frame</code> message arrives. The session reads the newest values from the audio side, checks the patch folder for edits, and the window redraws. When nothing has moved for 0.9 s, the window slows to 10 frames per second to save power (<code>shell/quality.rs</code>).</p>
+</section>
+
+<!-- ============================================================ 10 -->
+<section id="saved">
+  <p class="eyebrow">Reference</p>
+  <h2>What's saved where</h2>
+  <p>Some things travel with your DAW project, some stay on your computer, and some are never written down.</p>
+  <div class="saved">
+    <div>
+      <h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 15l1.5-3 2 5 1.5-3h1"/></svg>In the DAW project</h4>
+      <p class="where">per plugin instance · <code>FxParams</code> in <code>plugin/src/lib.rs</code></p>
+      <ul>
+        <li>which patch is loaded, and its snapshot</li>
+        <li>every knob's value</li>
+        <li>your route and modulator edits</li>
+        <li>passive mode on or off</li>
+        <li>Macro 1–16 and Bypass, which the DAW can automate</li>
+      </ul>
+    </div>
+    <div>
+      <h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>In your user folder</h4>
+      <p class="where"><code>~/.local/share/ScriptFX/</code> on Linux; Application Support on macOS; %APPDATA% on Windows</p>
+      <ul>
+        <li><code>patches/</code> the patch folders</li>
+        <li><code>snapshots/</code> saved sounds per patch</li>
+        <li><code>captures/</code> Listen recordings, the last 20</li>
+        <li><code>history/</code> a backup before every AI change</li>
+        <li><code>settings.json</code>, and <code>logs/</code> in test builds</li>
+      </ul>
+    </div>
+    <div>
+      <h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2"/></svg>In the OS keychain</h4>
+      <p class="where">via the keyring crate</p>
+      <ul><li>the AI's API key, per address; never in a file</li></ul>
+    </div>
+    <div>
+      <h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>Only in memory</h4>
+      <p class="where"><code>assistant.rs</code></p>
+      <ul><li>the chat: one per plugin instance, gone when the DAW closes</li></ul>
+    </div>
+    <div>
+      <h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>Inside the plugin file</h4>
+      <p class="where"><code>include_dir!</code> in <code>plugin/src/lib.rs</code></p>
+      <ul><li>the factory patches and fonts. Copied to <code>patches/</code> on first run, and updated later only if you haven't edited them.</li></ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 11 -->
+<section id="safety">
+  <p class="eyebrow">Reference</p>
+  <h2>Safety nets</h2>
+  <p>Patches can come from an AI, so the code assumes they might be wrong and keeps the sound running whatever happens.</p>
+  <ul class="safety">
+    <li><b>Scripts run in a sandbox</b>No files, no network, 16 MB of memory and 500,000 steps per call. <code>require</code> only finds files inside the patch's own folder. <code>patch/src/runtime.rs</code></li>
+    <li><b>Typos are errors</b>An unknown option such as <code>treshold</code> stops the load and names the line. Every Rust data shape refuses unknown fields too.</li>
+    <li><b>The audio thread never allocates or locks</b>A test proves it (<code>dsp/tests/no_alloc.rs</code>), and nice-plug checks it again in debug builds.</li>
+    <li><b>A broken edit never silences you</b>Hot reload keeps the last good patch. A failing UI component draws a red box; the rest keeps working.</li>
+    <li><b>AI changes are tested before they land</b>Staged in a copy, run through the same loader and checks, backed up, and undoable from the chat.</li>
+    <li><b>Old graphs are freed elsewhere</b>Replaced graphs go back to the UI thread to be freed. If that mailbox were ever full, the graph would be leaked on purpose rather than freed mid-buffer.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 12 -->
+<section id="tools">
+  <p class="eyebrow">Reference</p>
+  <h2>Borrowed code, tools and CI</h2>
+  <h3>vendor/: five libraries we patched</h3>
+  <p>These are copies of open-source libraries with small fixes. The root <code>Cargo.toml</code> tells cargo to use the copies instead of the originals. Each folder has a <code>PATCHES.md</code>, and every change in the code is marked <code>PATCH(scriptfx)</code>.</p>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>Folder</th><th>What it is</th><th>Why it's patched</th></tr></thead>
+      <tbody>
+        <tr><td><code>nice-plug</code>, <code>nice-plug-core</code></td><td>Turns Rust code into a VST3 or CLAP plugin, or a standalone app</td><td>The 16 macro slots can take the patch's names while running; logs the host's track-name calls</td></tr>
+        <tr><td><code>nice-plug-iced</code></td><td>Connects nice-plug to the iced UI toolkit</td><td>The window size includes the UI scale, so hosts don't cut the window off</td></tr>
+        <tr><td><code>baseview</code></td><td>Opens the plugin's window on each operating system</td><td>Steady frame pacing on Linux (X11), and the app may resize its own window</td></tr>
+        <tr><td><code>iced_wgpu</code></td><td>iced's GPU renderer</td><td>Timing for every frame (diagnostics), and the blur behind a block modal</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Commands you'll use</h3>
+<pre class="code shell-cmds"><code>cargo test --workspace                          <span class="c"># all 232 tests</span>
+cargo xtask bundle scriptfx --release           <span class="c"># → ScriptFX.vst3 and ScriptFX.clap</span>
+cargo build --release -p scriptfx --bin scriptfx  <span class="c"># the standalone app</span>
+cargo run --release -p ui-components --example render -- patches/tape-glow out.png
+cargo run --release -p analysis --example analyze -- file.wav
+cargo run -p llm --example ask -- patches tape-glow <span class="s">"make it darker"</span></code></pre>
+  <p class="small" style="margin-top:10px">The README lists the environment variables for development, such as <code>SCRIPTFX_PATCHES</code> (where patches are read from) and <code>SCRIPTFX_DEV_PATCH</code> (load a patch at start).</p>
+
+  <h3>CI: what happens on every push</h3>
+  <div class="flow" aria-label="CI pipeline">
+    <div class="st"><b>Push</b>to any branch on GitHub</div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>Tests</b>on Linux; nothing else runs if they fail</div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>Build ×3</b>Linux, Windows, macOS: VST3, CLAP, standalone, helper scripts</div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>Publish</b><code>main</code> → the “nightly” pre-release; a <code>v*</code> tag → a release</div>
+  </div>
+  <p class="small">Defined in <code>.github/workflows/build.yml</code>. Test builds include diagnostics: a log file per run (<code>plugin/src/diag.rs</code>).</p>
+</section>
+
+<!-- ============================================================ 13 -->
+<section id="start">
+  <p class="eyebrow">Next</p>
+  <h2>Where to start reading</h2>
+  <p>In this order, from no Rust at all to the heart of the plugin:</p>
+  <ol class="reading">
+    <li><span class="num">1</span><p><code>patches/clean-gain/init.luau</code>: 14 lines, the smallest patch. Then its <code>ui/</code> folder: a fader and two meters.</p></li>
+    <li><span class="num">2</span><p><code>patches/tape-glow/</code>: a patch with a full surface, the reels and the VU meter.</p></li>
+    <li><span class="num">3</span><p><code>patches/.types/scriptfx.d.luau</code>: every block and option, with a comment each. It's also what the AI reads.</p></li>
+    <li><span class="num">4</span><p><code>crates/plugin/src/lib.rs</code>: <code>activate()</code> and <code>process()</code>, where the DAW meets the code.</p></li>
+    <li><span class="num">5</span><p><code>crates/dsp/src/lib.rs</code>: <code>Graph::process</code>, the sound, 32 frames at a time.</p></li>
+    <li><span class="num">6</span><p><code>crates/plugin/src/shell/mod.rs</code>: its first 30 lines list every part of the window.</p></li>
+    <li><span class="num">7</span><p><code>docs/STATUS.md</code> and <code>docs/GLOSSARY.md</code>: where the project stands, and what everything is called.</p></li>
+  </ol>
+
+  <h3>Where is …?</h3>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>To change…</th><th>look in</th></tr></thead>
+      <tbody>
+        <tr><td>how a block sounds</td><td><code>crates/dsp/src/fx/&lt;category&gt;.rs</code>; small blocks in <code>dsp/src/lib.rs</code></td></tr>
+        <tr><td>which options a block takes</td><td><code>crates/patch/src/prelude.luau</code> and <code>patches/.types/scriptfx.d.luau</code></td></tr>
+        <tr><td>how knobs look</td><td><code>shell/knob.rs</code></td></tr>
+        <tr><td>the chain picture</td><td><code>shell/chain_view.rs</code></td></tr>
+        <tr><td>a block modal's display</td><td><code>shell/block_display/</code> and <code>crates/dsp/src/preview.rs</code></td></tr>
+        <tr><td>what the AI is told</td><td><code>crates/llm/src/prompt.rs</code></td></tr>
+        <tr><td>what a project saves</td><td><code>FxParams</code> in <code>crates/plugin/src/lib.rs</code></td></tr>
+        <tr><td>the window's colours and fonts</td><td><code>shell/theme.rs</code></td></tr>
+        <tr><td>what Listen measures</td><td><code>crates/analysis/src/lib.rs</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>What adding a block touches</h3>
+  <p>A new block is a good picture of how the crates connect: it passes through three of them.</p>
+  <div class="flow" aria-label="Files touched when adding a block">
+    <div class="st"><b>1 · <code>prelude.luau</code></b>the Luau constructor and its option checks</div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>2 · <code>chain.rs</code></b>a new <code>BlockKind</code>: the block as plain data</div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>3 · <code>dsp</code></b>the sound: a node in <code>lib.rs</code> or an <code>Fx</code> in <code>fx/</code></div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>4 · <code>scriptfx.d.luau</code></b>its types and doc comment (a test insists)</div>
+    <span class="to" aria-hidden="true">→</span>
+    <div class="st"><b>5 · <code>tests/blocks.rs</code></b>one measured property of its sound</div>
+  </div>
+  <p class="small">Optional sixth stop: a picture for its modal in <code>shell/block_display/</code>.</p>
+
+  <footer>Sources: the code at commit <code>2ddcbd9</code>, <code>README.md</code>, <code>docs/STATUS.md</code> and <code>docs/GLOSSARY.md</code>. Line counts from <code>wc -l</code> on 29 Nov 2026. Screenshots from the standalone app, run off-screen with the factory patches.</footer>
+</section>
+
+</main>
+</div>
+
+<div class="lightbox" id="lb" hidden role="dialog" aria-modal="true" aria-label="Screenshot, enlarged">
+  <button class="lb-close" type="button" aria-label="Close">×</button>
+  <figure>
+    <img src="" alt="">
+    <figcaption class="lb-cap"></figcaption>
+  </figure>
+</div>
+
+<script>
+(function () {
+  // Window map: a legend row and its pin light up the same region.
+  var shot = document.getElementById('shot');
+  var legend = document.querySelectorAll('.shot-legend li, #shot .pin');
+  function light(k, on) {
+    document.querySelectorAll('#shot [data-k="' + k + '"], .shot-legend li[data-k="' + k + '"]').forEach(function (el) {
+      el.classList.toggle('on', on);
+    });
+  }
+  legend.forEach(function (el) {
+    var k = el.getAttribute('data-k');
+    el.addEventListener('mouseenter', function () { light(k, true); });
+    el.addEventListener('mouseleave', function () { light(k, false); });
+    el.addEventListener('focus', function () { light(k, true); });
+    el.addEventListener('blur', function () { light(k, false); });
+  });
+
+  // Lightbox for the screenshots.
+  var lb = document.getElementById('lb');
+  var lbImg = lb.querySelector('img');
+  var lbCap = lb.querySelector('.lb-cap');
+  var opener = null;
+  function closeLb() {
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    if (opener) opener.focus();
+  }
+  document.querySelectorAll('.thumb').forEach(function (b) {
+    b.addEventListener('click', function () {
+      opener = b;
+      lbImg.src = b.getAttribute('data-full');
+      lbImg.alt = b.querySelector('img').alt;
+      lbCap.textContent = b.getAttribute('data-cap');
+      lb.hidden = false;
+      lb.querySelector('.lb-close').focus();
+    });
+  });
+  lb.addEventListener('click', function (e) {
+    if (e.target === lb || e.target.closest('.lb-close') || e.target === lbImg) closeLb();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !lb.hidden) closeLb();
+  });
+
+  // Contents: the section being read gets the lit LED.
+  var links = {};
+  document.querySelectorAll('.toc a').forEach(function (a) { links[a.getAttribute('href').slice(1)] = a; });
+  function setActive(id) {
+    Object.keys(links).forEach(function (k) { links[k].classList.toggle('active', k === id); });
+  }
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) setActive(en.target.id); });
+    }, { rootMargin: '-35% 0px -60% 0px' });
+    document.querySelectorAll('main section[id]').forEach(function (s) { io.observe(s); });
+  }
+  setActive(location.hash ? location.hash.slice(1) : 'idea');
+})();
+</script>
+</body>
+</html>
