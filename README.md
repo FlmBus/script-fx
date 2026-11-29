@@ -6,6 +6,8 @@ rendering. The goal: an LLM in the plugin writes and adjusts patches, informed b
 track's audio. VST3 + CLAP + standalone, Linux / Windows / macOS.
 
 **Docs:** [`docs/STATUS.md`](docs/STATUS.md) (start here: where we are, next steps, decisions) ·
+[code guide](https://flmbus.github.io/script-fx/) (a visual tour of the code for readers who don't
+know Rust; source in [`docs/code-guide/`](docs/code-guide/)) ·
 [`docs/GLOSSARY.md`](docs/GLOSSARY.md) (what everything is called) ·
 [`docs/HISTORY.md`](docs/HISTORY.md) (what each session built) ·
 [`docs/research/`](docs/research/) (concepts, research, [measurements](docs/research/findings.md)).
