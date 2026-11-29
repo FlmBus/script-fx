@@ -150,15 +150,8 @@ impl<P: Program + 'static, State: Send + 'static> Editor for IcedEditorInner<P, 
     }
 
     fn size(&self) -> NativeSize<u32> {
-        // PATCH(scriptfx): the window is created with the user zoom as its scale factor
-        // (`with_scale_factor(zoom_factor)` in `spawn`), so it draws `zoom` times the logical
-        // size. Report that, or the host makes a container for zoom 1 and the rest is cut off.
-        let zoom = self.editor_state.zoom_factor.load();
-        let logical = self.editor_state.logical_size();
-        NativeSize::from_size(
-            LogicalSize::new(logical.width * zoom, logical.height * zoom).into(),
-            self.editor_state.system_scale_factor() as f64,
-        )
+        // PATCH(scriptfx): the size at the current zoom (see `IcedEditorState::wanted_size`).
+        self.editor_state.wanted_size()
     }
 
     fn resize_hint(&self) -> nice_plug_core::editor::ResizeHint {
@@ -251,6 +244,13 @@ impl EditorHandle for IcedEditorHandle {
         new_size: NativeSize<u32>,
         window: &Self::Window,
     ) -> Option<NativeSize<u32>> {
+        // PATCH(scriptfx): a fixed-size editor's size is its own, at the current zoom. Upstream
+        // answers with the window's current size, so when the editor asks the host for a new
+        // size (the user zoom changed), the host checks it here (VST3 `checkSizeConstraint`,
+        // CLAP `adjust_size`), is told the old size, and puts it back.
+        if !self.resize_hint.can_resize {
+            return Some(self.editor_state.wanted_size());
+        }
         let current_size = window.size();
         Some(self.resize_hint.adjust_size(
             new_size,
@@ -340,6 +340,19 @@ impl IcedEditorState {
         let scale_factor = self.system_scale_factor();
 
         size.to_logical(scale_factor as f64)
+    }
+
+    /// PATCH(scriptfx): the size the editor wants from the host: its logical size at the user
+    /// zoom. The window is created with the zoom as its scale factor (`with_scale_factor` in
+    /// `spawn`), so it draws `zoom` times the logical size; upstream reported the size at zoom 1,
+    /// and the host made a container too small for it.
+    pub(crate) fn wanted_size(&self) -> NativeSize<u32> {
+        let zoom = self.zoom_factor.load();
+        let logical = self.logical_size();
+        NativeSize::from_size(
+            LogicalSize::new(logical.width * zoom, logical.height * zoom).into(),
+            self.system_scale_factor() as f64,
+        )
     }
 
     pub fn physical_size(&self) -> PhysicalSize<u32> {

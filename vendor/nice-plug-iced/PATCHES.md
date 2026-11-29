@@ -11,3 +11,15 @@ marked `PATCH(scriptfx)`.
   scale at 125 %, Reaper on Linux (VST3 and CLAP) made an 836 × 714 container for a 1045 × 893
   window: the dock, the top bar's right end and the patch surface's right edge were cut off.
 - `size()` now multiplies the logical size by the zoom.
+- Both now come from one place, `IcedEditorState::wanted_size` (logical size × zoom × system scale).
+
+## 2. A fixed-size editor answers size checks with its own size (`src/editor.rs`, `adjust_size`)
+
+- For an editor that isn't resizable, `ResizeHint::adjust_size` (nice-plug-core) returns the
+  window's *current* size. When the editor asks the host for a new size because the user zoom
+  changed, the host first checks that size (VST3 `checkSizeConstraint`, CLAP `adjust_size`), is told
+  the old one, and sets it back: in Reaper on Linux the window bounced between 1045 × 893 and
+  836 × 714 and the shell was left laid out in 669 × 571 points (log lines `window: …`, 2026-11-29).
+  Going back to 100 % then asked for 669 × 571 (the squeezed logical size × 1).
+- `adjust_size` now returns `wanted_size()` when the editor can't be resized. Resizable editors
+  keep upstream's behaviour.
