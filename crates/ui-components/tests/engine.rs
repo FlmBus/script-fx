@@ -8,7 +8,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn frame(ui: &mut Ui, binds: &HashMap<String, f32>, hover: Option<u64>) {
-    let bound = |b: &str| binds.get(b).map(|v| Bound { value: *v, display: format!("{v:.2}"), locked: false });
+    let bound = |b: &str| binds.get(b).map(|v| Bound { value: *v, display: format!("{v:.2}"), locked: false, ..Default::default() });
     let meter = |_: &str| None;
     let series = |_: &str| None;
     ui.update(&Inputs { time: 0.0, hover, active: None, bound: &bound, meter: &meter, series: &series }, 1.0);
@@ -79,7 +79,7 @@ fn no_layer_leaves_the_panel() {
     for name in ["junkyard-amp", "neon-saturator", "tape-glow", "clean-gain", "bass-helper"] {
         let mut ui = Ui::load(&patches.join(name)).unwrap();
         for scale in [1.0, 1.5, 2.0] {
-            let bound = |_: &str| Some(Bound { value: 0.5, display: String::new(), locked: false });
+            let bound = |_: &str| Some(Bound { value: 0.5, display: String::new(), locked: false, ..Default::default() });
             let (meter, series) = (|_: &str| Some(0.5), |_: &str| None);
             ui.update(&Inputs { time: 0.0, hover: None, active: None, bound: &bound, meter: &meter, series: &series }, scale);
             for l in ui.layers().iter().filter(|l| l.pixmap.is_some()) {
@@ -122,4 +122,33 @@ fn visualizer_renders_soft_layers() {
     }
     let drawn: Vec<_> = ui.layers().iter().filter(|l| l.pixmap.is_some()).map(|l| l.name.clone()).collect();
     assert!(drawn.iter().any(|n| n == "Thump") && drawn.iter().any(|n| n == "Flash"), "{drawn:?}");
+}
+
+/// The test patch with every control: a timed knob turns its `note` while `synced` is on, and
+/// controls bound to choices get their options.
+#[test]
+fn timed_knobs_and_choices() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-patches/controls");
+    let mut ui = Ui::load(&dir).unwrap();
+    let options: Vec<String> = ["1/16", "1/8", "1/4"].iter().map(|s| s.to_string()).collect();
+    for synced in [0.0, 1.0] {
+        let opts = options.clone();
+        let bound = move |b: &str| {
+            Some(match b {
+                "param.echo.synced" => Bound { value: synced, heard: synced, ..Default::default() },
+                "param.echo.note" | "macro.time" | "macro.div" => Bound { value: 1.0, display: "1/4".into(), options: opts.clone(), index: 2, ..Default::default() },
+                _ => Bound { value: 0.3, display: "300 ms".into(), ..Default::default() },
+            })
+        };
+        let (meter, series) = (|_: &str| Some(0.0), |_: &str| None);
+        ui.update(&Inputs { time: 0.0, hover: None, active: None, bound: &bound, meter: &meter, series: &series }, 1.0);
+        assert!(ui.errors().is_empty(), "{:?}", ui.errors());
+        // the first cell (96, 96): the Echo time knob
+        let hit = ui.hit(170.0, 190.0).expect("the timed knob");
+        let want = if synced > 0.5 { "param.echo.note" } else { "param.echo.time" };
+        assert_eq!(hit.bind.as_deref(), Some(want));
+        // the fifth cell (row 2): pills bound to the Pulse macro
+        let pills = ui.hit(170.0, 360.0).expect("pills");
+        assert_eq!((pills.kind.as_str(), pills.bind.as_deref()), ("pills", Some("macro.div")));
+    }
 }

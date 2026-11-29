@@ -24,7 +24,7 @@ fn main() {
     let t = Instant::now();
     let mut ui = Ui::load(&dir).unwrap_or_else(|e| panic!("{e}"));
     let load = t.elapsed();
-    let bound = |b: &str| Some(Bound { value: *binds.get(b).unwrap_or(&0.5), display: format!("{:.1}", binds.get(b).unwrap_or(&0.5) * 10.0), locked: false });
+    let bound = |b: &str| Some(Bound { value: *binds.get(b).unwrap_or(&0.5), display: format!("{:.1}", binds.get(b).unwrap_or(&0.5) * 10.0), locked: false, ..Default::default() });
     // meter.<id>=value overrides a source (e.g. meter.hit.low=1); others read 0.7
     let meter = |m: &str| Some(*binds.get(m).unwrap_or(&0.7));
     let time = binds.get("time").copied().unwrap_or(0.3);
@@ -66,7 +66,7 @@ fn main() {
         let mut max: f32 = 0.0;
         for i in 0..120 {
             let v = (i as f32 / 120.0).fract();
-            let bound = |b: &str| Some(Bound { value: if b == target { v } else { *binds.get(b).unwrap_or(&0.5) }, display: format!("{:.1}", v * 10.0), locked: false });
+            let bound = |b: &str| Some(Bound { value: if b == target { v } else { *binds.get(b).unwrap_or(&0.5) }, display: format!("{:.1}", v * 10.0), locked: false, ..Default::default() });
             let inputs = Inputs { time: i as f32 / 60.0, hover: None, active: None, bound: &bound, meter: &meter, series: &series };
             ui.update(&inputs, scale);
             total += ui.stats.total_us;

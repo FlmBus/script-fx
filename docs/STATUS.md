@@ -92,8 +92,14 @@ Tested off-screen in the standalone (unit tests + Xvfb walkthrough), not yet in 
   for toggles, **pills** for up to four options, a **select** (value ▾) for more, which opens a
   **palette** of all options in the controls' column; an **LED** (read-only) on dynamics blocks
   (Gate: Open; compressors, limiter, de-esser, dynamic EQ: working). Settings fixed at build time
-  (`patch::choices`: phase, lookahead, ping-pong, shapes, stages) use the same cells. Not yet:
-  these controls on patch surfaces (Luau components) and on the default surface.
+  (`patch::choices`: phase, lookahead, ping-pong, shapes, stages) use the same cells. **On patch
+  surfaces and the default surface too (2026-11-29):** components take kinds `toggle`,
+  `pills` (the box split along its longer side) and `select` (the shell's palette opens under
+  the component), get `p.options` / `p.choice` / `p.heard`, and a knob given `synced` and
+  `note` is a timed knob (`p.synced`). A macro whose first target is a choice or switch param
+  is that choice (`Patch::choice_view`: the options its range reaches): on the default surface
+  it is a switch, pills or a select in the patch's colours. `test-patches/controls` uses every
+  kind. The dock still shows every macro as a knob.
 - **Blocks (2026-11-21):** one versatile compressor (detector, topology, ratio curve, program,
   link, saturation, lookahead; Compressor/FET/Opto/VariMu are presets), `lookahead` on Gate,
   DeEsser, Transient, `phase = "linear"` on EQs, filters and BandSplit

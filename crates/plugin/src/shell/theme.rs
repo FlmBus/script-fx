@@ -15,6 +15,7 @@ use nice_plug_iced::iced::{
 // The sheets ("paper": chat, controls) follow the mode like everything else.
 // Patch-owned colours (library cards, patch surfaces) don't change with the mode.
 
+#[derive(Clone)]
 pub struct Palette {
     pub frame: Color,
     pub frame_raised: Color,

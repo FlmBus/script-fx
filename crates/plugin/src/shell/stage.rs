@@ -31,6 +31,16 @@ pub struct Surface {
     drag: Option<Drag>,
     last_press: Option<(u64, Instant)>,
     fine: bool,
+    /// A select's palette, open over the surface.
+    palette: Option<Palette>,
+}
+
+/// An open select: what it changes, where it sits (surface units), and its options.
+struct Palette {
+    target: Target,
+    rect: ui_components::Rect,
+    label: String,
+    choice: patch::ChoiceView,
 }
 
 /// What a control changes.
@@ -68,6 +78,10 @@ pub enum Pointer {
     Released,
     Left,
     Fine(bool),
+    /// An option picked in the open select's palette.
+    Pick(usize),
+    /// The palette's ✕ (or a press beside it).
+    ClosePalette,
 }
 
 /// Pixels of drag (surface units) for the full 0..1 range.
@@ -87,6 +101,7 @@ impl Surface {
             drag: None,
             last_press: None,
             fine: false,
+            palette: None,
         })
     }
 
@@ -104,7 +119,10 @@ impl Surface {
             match patch.resolve_source(b).ok()? {
                 Source::Macro(slot) => {
                     let v = values.macros[slot];
-                    Some(Bound { value: v, display: patch.macro_text(slot, v), locked: false })
+                    let c = patch.choice_view(&Source::Macro(slot), values);
+                    let display = c.as_ref().map_or_else(|| patch.macro_text(slot, v), |c| c.options[c.current].clone());
+                    let (options, index) = c.map_or((Vec::new(), 0), |c| (c.options, c.current));
+                    Some(Bound { value: v, display, locked: false, options, index, heard: super::routing::macro_effective(patch, values, slot) })
                 }
                 Source::Param(i) => {
                     // A modulated param stays editable: the knob drags its base value. The text
@@ -112,7 +130,8 @@ impl Surface {
                     // the live dot, the shell never draws on patch art.
                     let v = values.base(i);
                     let heard = values.params.get(i).copied().unwrap_or(v);
-                    Some(Bound { value: v, display: patch.params[i].display(heard), locked: false })
+                    let (options, index) = patch.choice_view(&Source::Param(i), values).map_or((Vec::new(), 0), |c| (c.options, c.current));
+                    Some(Bound { value: v, display: patch.params[i].display(heard), locked: false, options, index, heard })
                 }
                 _ => None,
             }
@@ -182,8 +201,44 @@ impl Surface {
                     self.hover = self.ui.hit(p.x, p.y);
                 }
             }
+            Pointer::Pick(k) => {
+                if let Some(pal) = self.palette.take()
+                    && let Some(v) = pal.choice.values.get(k)
+                {
+                    out.extend(set(patch, pal.target, *v));
+                }
+            }
+            Pointer::ClosePalette => self.palette = None,
+            Pointer::Pressed(_) if self.palette.is_some() => self.palette = None,
             Pointer::Pressed(p) => {
                 let Some(hit) = self.ui.hit(p.x, p.y) else { return out };
+                // Switches, pills and selects pick an option.
+                if matches!(hit.kind.as_str(), "toggle" | "pills" | "select") {
+                    if let Some((t, src)) = hit.bind.as_deref().and_then(|b| patch.resolve_source(b).ok()).and_then(|src| Some((target(patch, &src)?, src)))
+                        && let Some(c) = patch.choice_view(&src, values)
+                    {
+                        let n = c.options.len();
+                        let r = hit.rect;
+                        let pick = match hit.kind.as_str() {
+                            "toggle" => Some((c.current + 1) % n),
+                            // the box split evenly along its longer side, first option first
+                            "pills" => Some(if r.w >= r.h { (p.x - r.x) / r.w } else { (p.y - r.y) / r.h }).map(|t| ((t * n as f32) as usize).min(n - 1)),
+                            _ => None,
+                        };
+                        match pick {
+                            Some(k) => out.extend(set(patch, t, c.values[k])),
+                            None => {
+                                let label = match t {
+                                    Target::Macro(slot) => patch.macros[slot].name.clone(),
+                                    Target::Param(i) => patch.params[i].name.clone(),
+                                };
+                                self.palette = Some(Palette { target: t, rect: r, label, choice: c });
+                            }
+                        }
+                    }
+                    self.hover = Some(hit);
+                    return out;
+                }
                 let target = hit.bind.as_deref().and_then(|b| target(patch, &patch.resolve_source(b).ok()?));
                 let double = self.last_press.is_some_and(|(id, t)| id == hit.id && t.elapsed() < Duration::from_millis(350));
                 self.last_press = Some((hit.id, Instant::now()));
@@ -219,6 +274,16 @@ impl Surface {
             Pointer::Scrolled(p, notches) => {
                 let Some(hit) = self.ui.hit(p.x, p.y) else { return out };
                 let Some(t) = hit.bind.as_deref().and_then(|b| target(patch, &patch.resolve_source(b).ok()?)) else { return out };
+                if matches!(hit.kind.as_str(), "toggle" | "pills" | "select") {
+                    let src = hit.bind.as_deref().and_then(|b| patch.resolve_source(b).ok());
+                    if let Some(c) = src.and_then(|s| patch.choice_view(&s, values)) {
+                        let k = if notches > 0.0 { (c.current + 1).min(c.options.len() - 1) } else { c.current.saturating_sub(1) };
+                        if k != c.current {
+                            out.extend(set(patch, t, c.values[k]));
+                        }
+                    }
+                    return out;
+                }
                 if hit.kind != "knob" || self.drag.is_some() {
                     return out;
                 }
@@ -270,6 +335,14 @@ impl Surface {
 
     pub fn stats(&self) -> ui_components::FrameStats {
         self.ui.stats
+    }
+}
+
+/// Sets a control to a normalized value at once (a pick: one gesture for a macro).
+fn set(patch: &Patch, t: Target, v: f32) -> Vec<Change> {
+    match t {
+        Target::Macro(slot) => vec![Change::BeginMacro(slot), Change::SetMacro(slot, v), Change::EndMacro(slot)],
+        Target::Param(i) => vec![Change::SetFree(i, patch.params[i].plain(v))],
     }
 }
 
@@ -328,6 +401,26 @@ pub fn view<'a>(surface: &'a Surface, bg: Color) -> Element<'a, Pointer> {
         );
     }
     layers = layers.push(PointerArea { scale: s, offset, cursor: surface.cursor() });
+    // An open select: its palette under the control (above it if there's no room), inside the
+    // surface, in the shell's own look.
+    if let Some(pal) = &surface.palette {
+        let n = pal.choice.options.len();
+        let w = 260.0f32.min(ui_components::WIDTH);
+        let rows = (n as f32 / 4.0).ceil().max(1.0);
+        let h = 22.0 + 6.0 + rows * 27.0 + 16.0;
+        let below = pal.rect.y + pal.rect.h + 6.0;
+        let y = if below + h <= ui_components::HEIGHT { below } else { (pal.rect.y - h - 6.0).max(0.0) };
+        let x = (pal.rect.x + pal.rect.w / 2.0 - w / 2.0).clamp(0.0, ui_components::WIDTH - w);
+        let palette = super::choice::palette(&pal.label, &pal.choice.options, pal.choice.current, Size::new(w, h), Pointer::Pick, Pointer::ClosePalette);
+        let card = container(palette).style(|_: &Theme| container::Style {
+            background: Some(theme::c().frame_raised.into()),
+            border: nice_plug_iced::iced::Border { radius: theme::radius(8.0), ..Default::default() },
+            shadow: nice_plug_iced::iced::Shadow { color: theme::shadow(0.5), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
+            ..Default::default()
+        });
+        // drawn at the surface's scale, like the patch art
+        layers = layers.push(pin(super::zoom::zoom(card, s, Point::ORIGIN)).x(offset.x + x * s).y(offset.y + y * s));
+    }
 
     stack![ground, layers, corners()].width(Fill).height(Fill).into()
 }

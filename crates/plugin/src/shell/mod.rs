@@ -196,6 +196,8 @@ pub struct Shell {
     /// The values the last frame drew from (`quality::fingerprint`): when they stop changing and
     /// nothing else happens, the editor idles.
     fingerprint: u64,
+    /// The default surface's open select (macro slot).
+    default_select: Option<usize>,
     /// The open value entry (right-click on a knob).
     entry: Option<entry::Entry>,
     /// A shell knob or meta knob is being dragged (the cursor is hidden meanwhile).
@@ -296,6 +298,7 @@ impl Shell {
             tasks: Vec::new(),
             dev_rescale: std::env::var("SCRIPTFX_DEV_RESCALE").ok().and_then(|s| s.parse().ok()).map(|v| (Instant::now() + Duration::from_secs(1), v)),
             fingerprint: 0,
+            default_select: None,
         }
     }
 
@@ -621,7 +624,13 @@ impl Shell {
                     d.at = Some(p);
                 }
             }
-            Message::DefaultSurface(default_surface::Message::Macro(slot, e)) => self.macro_knob(slot, e, &params, &shared),
+            Message::DefaultSurface(default_surface::Message::Macro(slot, e)) => {
+                if matches!(e, knob::KnobEvent::Step(_)) {
+                    self.default_select = None;
+                }
+                self.macro_knob(slot, e, &params, &shared)
+            }
+            Message::DefaultSurface(default_surface::Message::Select(s)) => self.default_select = s,
             Message::Chat(msg) => match self.chat.update(msg) {
                 Some(chat::Event::Close) => self.open_sheet(None),
                 Some(chat::Event::Send(text)) => {
@@ -1444,7 +1453,7 @@ impl Shell {
                 Some(surface) => (stage::view(surface, bg).map(Message::PatchSurface), bg),
                 None => {
                     let brand = self.session.library.iter().find(|p| p.folder == cur.folder).map(|p| &p.brand);
-                    (default_surface::view(&cur.patch, brand, &self.session.values, self.source_drag.as_ref().and_then(routing::SourceDrag::macro_drop)).map(Message::DefaultSurface), bg)
+                    (default_surface::view(&cur.patch, brand, &self.session.values, self.source_drag.as_ref().and_then(routing::SourceDrag::macro_drop), self.default_select).map(Message::DefaultSurface), bg)
                 }
             },
         };

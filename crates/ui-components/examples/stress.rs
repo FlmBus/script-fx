@@ -19,7 +19,7 @@ struct World {
 
 fn frame(ui: &mut Ui, w: &World, scale: f32) -> FrameStats {
     let bound = |b: &str| {
-        w.binds.get(b).map(|v| Bound { value: *v, display: format!("{:.0}%", v * 100.0), locked: false })
+        w.binds.get(b).map(|v| Bound { value: *v, display: format!("{:.0}%", v * 100.0), locked: false, ..Default::default() })
     };
     let meter = |m: &str| w.meters.get(m).copied();
     let series = |s: &str| (s == "spectrum").then(|| w.spectrum.clone());

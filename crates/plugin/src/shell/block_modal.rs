@@ -221,7 +221,7 @@ fn cell<'a>(patch: &'a Patch, values: &'a Values, block: &'a BlockSpec, item: &b
     };
     if let Some(o) = options(patch, values, block, item) {
         let on_open = (choice::style(&o.options) == choice::Style::Select).then_some(Message::Select(Some(pos)));
-        return choice::cell(choice::Cell { label: o.label, options: o.options, current: o.current, on_pick: o.on_pick, on_open });
+        return choice::cell(choice::Cell { label: o.label, options: o.options, current: o.current, on_pick: o.on_pick, on_open, colours: None });
     }
     match item {
         block_groups::Item::Param(i) => knob_cell(*i, &patch.params[*i].name, None),

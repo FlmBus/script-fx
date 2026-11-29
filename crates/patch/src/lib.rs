@@ -80,6 +80,15 @@ pub struct ParamSpec {
     pub options: Vec<String>,
 }
 
+/// A control seen as a choice ([`Patch::choice_view`]): its options, the one picked now, and the
+/// normalized value (of the param, or of the macro) that picks each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceView {
+    pub options: Vec<String>,
+    pub current: usize,
+    pub values: Vec<f32>,
+}
+
 /// How the shell shows a param: as a knob, a switch or a choice among options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -826,6 +835,57 @@ impl Patch {
         spec.display_plain(spec.plain((base + m.settings.delta(v)).clamp(0.0, 1.0)))
     }
 
+    /// A control's options when it is a choice: a choice or switch param, or a macro whose first
+    /// target is one (it offers the options its range reaches, in the order it reaches them).
+    /// `None` for a knob. Like [`macro_text`](Self::macro_text), a macro's options are read
+    /// against the param's default base.
+    pub fn choice_view(&self, source: &Source, values: &Values) -> Option<ChoiceView> {
+        match *source {
+            Source::Param(i) => {
+                let spec = self.params.get(i)?;
+                let current = spec.option(spec.plain(values.base(i)))?;
+                Some(ChoiceView {
+                    options: spec.options.clone(),
+                    current,
+                    values: (0..spec.options.len()).map(|k| spec.option_norm(k)).collect(),
+                })
+            }
+            Source::Macro(slot) => {
+                let t = self.macros.get(slot)?.targets.first()?;
+                let (i, m) = self.target_modulation(slot, &t.param)?;
+                let spec = &self.params[i];
+                spec.option(0.0)?;
+                let base = spec.normalize(spec.default_plain());
+                let option_at = |v: f32| spec.option(spec.plain((base + m.settings.delta(v)).clamp(0.0, 1.0))).unwrap_or(0);
+                // Walk the macro's travel: each option it reaches, and the middle of where it
+                // holds it (the ends exactly at 0 and 1).
+                const STEPS: usize = 1024;
+                let mut runs: Vec<(usize, f32, f32)> = Vec::new();
+                for s in 0..=STEPS {
+                    let v = s as f32 / STEPS as f32;
+                    let k = option_at(v);
+                    match runs.last_mut() {
+                        Some((last, _, end)) if *last == k => *end = v,
+                        _ => runs.push((k, v, v)),
+                    }
+                }
+                let n = runs.len();
+                let at = |r: usize| match r {
+                    0 => 0.0,
+                    r if r == n - 1 => 1.0,
+                    r => (runs[r].1 + runs[r].2) / 2.0,
+                };
+                let now = option_at(values.macros[slot]);
+                Some(ChoiceView {
+                    options: runs.iter().map(|r| spec.options[r.0].clone()).collect(),
+                    current: runs.iter().position(|r| r.0 == now).unwrap_or(0),
+                    values: (0..n).map(at).collect(),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Typed text → normalized macro value, the inverse of [`macro_text`](Self::macro_text):
     /// in the driven param's unit if the macro drives exactly one, else percent.
     pub fn macro_from_text(&self, slot: usize, text: &str) -> Option<f32> {
@@ -1444,6 +1504,37 @@ mod tests {
         assert!(e.contains("note must be one of") && e.contains("1/16T"), "{e}");
         let e = load("return Patch.new('T', { chain = Chain.new { Blocks.Delay.new('d', { sync = '1/8', note = '1/4' }) } })").err().unwrap().to_string();
         assert!(e.contains("either sync or synced/note"), "{e}");
+    }
+
+    #[test]
+    fn a_macro_on_a_choice_offers_the_options_it_reaches() {
+        let p = load(
+            "local d = Blocks.Delay.new('d', { sync = '1/4' })
+             local r = Blocks.Reverb.new('r', {})
+             local t = Macro.new('t', 'Time'):drives(d.params.note, { from = '1/16', to = '1/2' })
+             local f = Macro.new('f', 'Freeze'):drives(r.params.freeze)
+             local m = Macro.new('m', 'Mix'):drives(d.params.mix)
+             return Patch.new('T', { chain = Chain.new { d, r }, macros = { t, f, m } })",
+        )
+        .unwrap();
+        let mut values = Values { macros: [0.0; MACRO_SLOTS], ..Default::default() };
+        values.macros[0] = p.macro_default(0);
+        let v = p.choice_view(&Source::Macro(0), &values).unwrap();
+        assert_eq!(v.options, ["1/16", "1/8T", "1/16.", "1/8", "1/4T", "1/8.", "1/4", "1/2T", "1/4.", "1/2"]);
+        assert_eq!(v.options[v.current], "1/4");
+        assert_eq!((v.values[0], v.values[9]), (0.0, 1.0));
+        // each value really picks its option
+        for (k, x) in v.values.iter().enumerate() {
+            values.macros[0] = *x;
+            assert_eq!(p.choice_view(&Source::Macro(0), &values).unwrap().current, k);
+        }
+        let f = p.choice_view(&Source::Macro(1), &values).unwrap();
+        assert_eq!(f.options, ["Off", "On"]);
+        assert!(p.choice_view(&Source::Macro(2), &values).is_none(), "a knob macro");
+        let i = p.param_index("d.note").unwrap();
+        values.params = p.default_param_values().iter().zip(&p.params).map(|(x, s)| s.normalize(*x)).collect();
+        values.bases = values.params.clone();
+        assert_eq!(p.choice_view(&Source::Param(i), &values).unwrap().options.len(), notes::NOTES.len());
     }
 
     #[test]

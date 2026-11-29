@@ -174,6 +174,10 @@ local Component = {}
 function Component.define(def)
   if type(def) ~= "table" then error("Component.define expects a table { name = ..., render = function(p) ... end }", 2) end
   if type(def.render) ~= "function" then error("Component.define: needs a render(p) function", 2) end
+  local KINDS = { knob = true, button = true, toggle = true, pills = true, select = true }
+  if def.kind ~= nil and not KINDS[def.kind] then
+    error(string.format('Component.define: kind must be "knob", "button", "toggle", "pills" or "select", got %s', tostring(def.kind)), 2)
+  end
   if def.new ~= nil then error("Component.define: 'new' is reserved", 2) end
   def.__is_component = true
   def.new = function(props)
@@ -188,6 +192,13 @@ function Component.define(def)
                             and (bind.__ref:sub(1, 6) == "macro." or bind.__ref:sub(1, 6) == "param.")) then
       error(string.format("%s.new: 'bind' must be a Macro or Param, got %s", name,
         type(bind) == "string" and string.format("the string %q", bind) or type(bind)), 2)
+    end
+    -- a timed knob: `synced` (a switch) and `note` (a choice) of the same block
+    for _, k in { "synced", "note" } do
+      local r = props[k]
+      if r ~= nil and not (type(r) == "table" and type(r.__ref) == "string" and r.__ref:sub(1, 6) == "param.") then
+        error(string.format("%s.new: '%s' must be a Param (block.params.%s), got %s", name, k, k, type(r)), 2)
+      end
     end
     if source ~= nil and not (type(source) == "table" and type(source.__ref) == "string"
                               and source.__ref:sub(1, 6) == "meter.") then

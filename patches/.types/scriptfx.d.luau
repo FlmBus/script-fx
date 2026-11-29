@@ -530,6 +530,10 @@ export type Common = {
   x: number?, y: number?,                      -- position relative to the parent
   w: number?, h: number?,                      -- size; default: the definition's size, else the parent's
   bind: Bindable?,
+  -- a timed knob: give the block's `synced` and `note` too; while synced is on, the knob turns
+  -- the note (p.value / p.display / p.options are the note's) and p.synced is true
+  synced: Param?,
+  note: Param?,
   source: Source?,
   series: string?,                             -- p.series (number list), e.g. "spectrum"
   animated: boolean?,                          -- re-render every frame (p.time)
@@ -541,7 +545,10 @@ export type Common = {
 -- props must not reuse these names (pass e.g. `lvl` to a child, not `level`).
 export type Inputs = {
   width: number, height: number,
-  value: number?, display: string?, locked: boolean?, -- from bind
+  value: number?, display: string?, locked: boolean?, -- from bind (value: what the control edits, before modulation)
+  heard: number?,                                     -- bind's value after macros and modulators move it (0..1): what an LED or meter shows
+  options: { string }?, choice: number?,              -- bind is a choice (a choice/switch param, or a macro stepping one): its options and the picked one (1-based)
+  synced: boolean?,                                   -- a timed knob (`synced` given): following the tempo
   level: number?,                                     -- from source
   series: { number }?,
   time: number?,                                      -- seconds (only when animated)
@@ -561,9 +568,15 @@ declare Component: {
   -- moving parts into separate components.
   -- kind "knob": vertical drag edits `bind` (shift = fine, double-click = reset);
   -- kind "button": calls on_click(state, props).
+  -- For a `bind` that is a choice (p.options, p.choice): kind "toggle" (a click picks the next
+  -- option: flips a switch), "pills" (the box is split evenly along its longer side, one part
+  -- per option in order: a click picks that part's), "select" (a click opens the shell's palette
+  -- of all options under the component). The wheel steps all three. The component draws the
+  -- closed state itself. An LED needs no kind: any component reading a switch's p.heard (on
+  -- when > 0.5, also when a macro turns it on) or a `source`'s p.level.
   define: <P>(def: {
     name: string,
-    kind: ("knob" | "button")?,
+    kind: ("knob" | "button" | "toggle" | "pills" | "select")?,
     size: { number }?,                         -- { w, h }
     animated: boolean?,
     -- soft = blur radius (logical units) for the whole component: it is drawn small, blurred

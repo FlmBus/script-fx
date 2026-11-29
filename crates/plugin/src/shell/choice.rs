@@ -69,6 +69,9 @@ pub struct Cell<'a, M> {
     pub on_pick: Box<dyn Fn(usize) -> M + 'a>,
     /// A select: what opens its palette.
     pub on_open: Option<M>,
+    /// A patch's colours (the default surface): lit parts in `accent`, text in `ink`. `None` =
+    /// the shell's.
+    pub colours: Option<super::knob::Colours>,
 }
 
 #[derive(Default)]
@@ -144,7 +147,16 @@ impl<M: Clone> canvas::Program<M> for Cell<'_, M> {
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
-        let c = theme::c();
+        let mut c = theme::c().clone();
+        if let Some(k) = self.colours {
+            // the patch's ink for text and tints, its accent for what's lit
+            c.frame_ink = k.ink;
+            c.frame_ink_2 = theme::alpha(k.ink, 0.85);
+            c.frame_muted = theme::alpha(k.ink, 0.5);
+            c.frame = k.accent;
+        }
+        let lit = self.colours.map_or(c.frame_ink, |k| k.accent);
+        let lit_ink = self.colours.map_or(theme::c().frame, |_| theme::c().frame);
         let mut f = Frame::new(renderer, bounds.size());
         f.scale(bounds.width / PARAM_SIZE.width);
         let w = PARAM_SIZE.width;
@@ -167,11 +179,11 @@ impl<M: Clone> canvas::Program<M> for Cell<'_, M> {
                 let on = self.current == 1;
                 let t = Self::track();
                 let over = hover.is_some_and(|p| (12.0..66.0).contains(&p.y));
-                let track = if on { c.frame_ink } else { theme::alpha(c.frame_ink, if over { 0.22 } else { 0.15 }) };
+                let track = if on { lit } else { theme::alpha(c.frame_ink, if over { 0.22 } else { 0.15 }) };
                 f.fill(&Path::rounded_rectangle(t.position(), t.size(), (t.height / 2.0).into()), track);
                 let r = t.height / 2.0 - 2.5;
                 let x = if on { t.x + t.width - r - 2.5 } else { t.x + r + 2.5 };
-                let knob = if on { c.frame } else { c.frame_ink_2 };
+                let knob = if on { lit_ink } else { c.frame_ink_2 };
                 f.fill(&Path::circle(Point::new(x, t.center_y()), r), knob);
                 label(&mut f, if on { "On" } else { "Off" }, Point::new(w / 2.0, MID_Y + 18.0), 9.0, if on { c.frame_ink } else { c.frame_muted }, theme::font::SANS);
             }
@@ -180,9 +192,18 @@ impl<M: Clone> canvas::Program<M> for Cell<'_, M> {
                     let on = i == self.current;
                     let over = hover.is_some_and(|p| r.contains(p));
                     if on || over {
-                        f.fill(&Path::rounded_rectangle(r.position(), r.size(), (r.height / 2.0).into()), theme::alpha(c.frame_ink, if on { 0.14 } else { 0.06 }));
+                        let fill = match (on, self.colours) {
+                            (true, Some(_)) => lit,
+                            (true, None) => theme::alpha(c.frame_ink, 0.14),
+                            _ => theme::alpha(c.frame_ink, 0.06),
+                        };
+                        f.fill(&Path::rounded_rectangle(r.position(), r.size(), (r.height / 2.0).into()), fill);
                     }
-                    let colour = if on { c.frame_ink } else { c.frame_muted };
+                    let colour = match (on, self.colours) {
+                        (true, Some(_)) => lit_ink,
+                        (true, None) => c.frame_ink,
+                        _ => c.frame_muted,
+                    };
                     label(&mut f, &self.options[i], Point::new(w / 2.0, r.center_y()), 9.5, colour, theme::font::SANS);
                 }
             }
@@ -214,7 +235,7 @@ impl<M: Clone> canvas::Program<M> for Cell<'_, M> {
                 let x0 = (w - span) / 2.0;
                 let at = x0 + span * self.current as f32 / (n - 1).max(1) as f32;
                 f.fill(&Path::rectangle(Point::new(x0, MID_Y + 17.0), Size::new(span, 1.0)), theme::alpha(c.frame_ink, 0.15));
-                f.fill(&Path::circle(Point::new(at, MID_Y + 17.5), 2.0), theme::alpha(c.frame_ink, 0.8));
+                f.fill(&Path::circle(Point::new(at, MID_Y + 17.5), 2.0), self.colours.map_or(theme::alpha(c.frame_ink, 0.8), |_| lit));
             }
         }
         label(&mut f, &self.label, Point::new(w / 2.0, LABEL_Y), 10.0, c.frame_ink_2, theme::font::SANS);
@@ -232,7 +253,12 @@ impl<M: Clone> canvas::Program<M> for Cell<'_, M> {
 
 /// The cell at a knob cell's size.
 pub fn cell<'a, M: Clone + 'a>(c: Cell<'a, M>) -> Element<'a, M> {
-    canvas::Canvas::new(c).width(PARAM_SIZE.width).height(PARAM_SIZE.height).into()
+    cell_scaled(c, 1.0)
+}
+
+/// The cell at `scale` × a knob cell's size (the default surface's are larger).
+pub fn cell_scaled<'a, M: Clone + 'a>(c: Cell<'a, M>, scale: f32) -> Element<'a, M> {
+    canvas::Canvas::new(c).width(PARAM_SIZE.width * scale).height(PARAM_SIZE.height * scale).into()
 }
 
 /// An open select: every option as a pill in a wrapping grid, over the controls' column
