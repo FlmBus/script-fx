@@ -28,3 +28,14 @@ the mouse was offset). Two bugs in `resize_from_handler`:
   request, so the window manager would clamp it to the old size. Hints now go first (also in
   `resize_from_host`).
 The resulting ConfigureNotify resizes iced and tells the host (`HostCallbacks::request_resize`).
+
+## 3. X11: a fixed-size window doesn't follow its parent's size (`src/platform/x11/sizing.rs`)
+
+- Upstream resizes the plugin window whenever the host's parent window changes size (a workaround
+  for hosts that never call `set_size`). For a fixed-size window that raced the app's own resizes:
+  on a UI scale change the app resized itself and asked the host for room, the parent's *old* size
+  arrived first and shrank the window back, then the host grew the parent and the window grew
+  again. Reaper settled after a few rounds (the `window:` lines in the diagnostics log alternated
+  between 1045 × 893 and 836 × 714); Carla kept alternating and stopped responding.
+- Fixed-size windows now ignore the parent's size; the app decides it and the host gets it through
+  `request_resize` / the editor's `size()`. Resizable windows follow the parent as before.

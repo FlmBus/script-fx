@@ -34,7 +34,13 @@ impl SizingState {
     ) -> Result<(), FatalError> {
         let mut comes_from_parent = false;
 
-        if let Some(new_parent_size) = self.new_parent_size.take() {
+        // PATCH(scriptfx): a fixed-size window doesn't follow its parent. Its size is the app's
+        // (the host makes room for it); following the parent raced the app's own resizes (a UI
+        // scale change): the parent's old size arrived first, shrank the window back, the host
+        // then grew the parent, the window grew again... Reaper settled after a few rounds,
+        // Carla kept going and hung.
+        let follows_parent = shared.sizing_state.sizing_strategy.is_resizable();
+        if let Some(new_parent_size) = self.new_parent_size.take().filter(|_| follows_parent) {
             if new_parent_size != shared.sizing_state.size() {
                 // The parent was resized, which means we should resize ourselves too.
                 if let Err(e) = shared.xcb_window.resize(new_parent_size.cast()) {
