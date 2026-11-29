@@ -6,7 +6,8 @@ name: Build & release
 #
 # - any branch push / PR: tests, then the three packages as workflow artifacts (login needed);
 # - push to main: also the rolling pre-release "nightly" (replaced on every push);
-# - tag v*: also a release with that name.
+# - tag v* (cut with `cargo xtask release`, README "Releasing"): also a release with that name,
+#   its notes from CHANGELOG.md. A tag that doesn't match the version in Cargo.toml fails the tests.
 # Release downloads need no login: https://github.com/FlmBus/script-fx/releases
 
 on:
@@ -43,6 +44,14 @@ jobs:
           sudo apt-get install -y libasound2-dev libgl-dev libjack-dev libx11-xcb-dev libxcb1-dev \
             libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - uses: dtolnay/rust-toolchain@stable
+      - name: The tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "scriptfx") | .version')
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME, but the plugin's version is $version (Cargo.toml, [workspace.package]). Cut releases with cargo xtask release."
+            exit 1
+          fi
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
@@ -161,6 +170,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -170,7 +180,10 @@ jobs:
           ls -la assets
           notes="Diagnostics builds (log file in ~/Library/Logs/ScriptFX, %LOCALAPPDATA%\\ScriptFX\\logs or ~/.local/share/ScriptFX/logs). Unpack, read README.txt, run the install script. macOS: ad-hoc signed (the install script removes the quarantine); Windows: not code-signed (SmartScreen warns once). Commit ${GITHUB_SHA::7}."
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            gh release create "$GITHUB_REF_NAME" assets/* --title "ScriptFX $GITHUB_REF_NAME" --notes "$notes"
+            # The notes are this version's section of CHANGELOG.md (written by cargo xtask release).
+            awk -v v="[${GITHUB_REF_NAME#v}]" '/^## / { if (found) exit; found = (index($0, v) > 0); next } found' CHANGELOG.md > notes.md
+            printf '\n---\n\n%s\n' "$notes" >> notes.md
+            gh release create "$GITHUB_REF_NAME" assets/* --title "ScriptFX $GITHUB_REF_NAME" --notes-file notes.md
           else
             # Rolling pre-release: replace it (and its tag) with this commit's builds.
             gh release delete nightly --yes --cleanup-tag || true
