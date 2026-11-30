@@ -23,8 +23,8 @@
 //! failed to notice runs at [`IDLE_FPS`] instead of stopping, and the next event brings it back up
 //! immediately.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread::Thread;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::user_settings::{Quality, UserSettings};
@@ -43,17 +43,28 @@ static MSAA: AtomicBool = AtomicBool::new(true);
 static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
 
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-/// The frame clock's thread, so leaving idle doesn't have to wait out its long sleep.
-/// The newest window's: a reopened editor has a new clock thread (the old one ends with its
-/// window), and a clock that registered once and for all left every later window unwoken: it
-/// waited out [`BACKLOG_TIMEOUT`] on every frame, ~4 fps after the first reopen (2026-11-29).
-static CLOCK: std::sync::Mutex<Option<Thread>> = std::sync::Mutex::new(None);
 
-/// Wakes the frame clock, if there is one.
-fn unpark_clock() {
-    if let Some(clock) = &*CLOCK.lock().unwrap_or_else(|e| e.into_inner()) {
-        clock.unpark();
-    }
+/// Wake-ups for the frame clock (a frame reached the screen, the editor left idle): a counter
+/// behind a mutex, and every clock waits on [`WAKE_CV`] with that mutex held while it checks
+/// whether it may tick, so no wake-up falls between its check and its sleep.
+///
+/// Until 2026-11-30 the renderer woke one registered clock *thread* (`Thread::unpark`), first in a
+/// `OnceLock`, then as "the newest". In Reaper (Linux) the reopened editor still starved: ~2 s at
+/// full rate while iced's own animations redrew the window, then a frame every ~255 ms — the clock
+/// waiting out [`BACKLOG_TIMEOUT`] each time, so the wake-up was going to a thread other than the
+/// one driving the window. Waking every waiting clock doesn't depend on which one registered last;
+/// a clock that is still winding down just checks its condition and sleeps again.
+static WAKE: Mutex<u64> = Mutex::new(0);
+static WAKE_CV: Condvar = Condvar::new();
+/// Frame clocks running right now (for the diagnostics log: more than one = an old window's clock
+/// hasn't ended).
+static CLOCKS: AtomicUsize = AtomicUsize::new(0);
+
+/// Wakes every frame clock.
+fn wake_clocks() {
+    let mut n = WAKE.lock().unwrap_or_else(|e| e.into_inner());
+    *n = n.wrapping_add(1);
+    WAKE_CV.notify_all();
 }
 
 fn now_ms() -> u64 {
@@ -94,13 +105,18 @@ pub fn note_activity() {
     // Coming out of idle, draw now instead of after up to a tenth of a second. While not idle the
     // clock is left alone, or input would push the frame rate past the limit the user set.
     if was_idle {
-        unpark_clock();
+        wake_clocks();
     }
 }
 
-/// The frame clock announces itself here, then waits with [`wait`].
-pub fn register_clock() {
-    *CLOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
+/// A frame clock starts (it then waits with [`wait`]); returns how many are running now.
+pub fn clock_started() -> usize {
+    CLOCKS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// A frame clock ended; returns how many are still running.
+pub fn clock_ended() -> usize {
+    CLOCKS.fetch_sub(1, Ordering::Relaxed).saturating_sub(1)
 }
 
 /// Frames on screen so far (the renderer reports each one, `diag::on_frame`).
@@ -113,7 +129,7 @@ const BACKLOG_TIMEOUT: Duration = Duration::from_millis(250);
 /// A frame reached the screen.
 pub fn note_presented() {
     PRESENTED.fetch_add(1, Ordering::Relaxed);
-    unpark_clock();
+    wake_clocks();
 }
 
 pub fn presented() -> u64 {
@@ -128,6 +144,9 @@ pub fn presented() -> u64 {
 /// the window froze while its state kept updating (found 2026-11-29 with the Visualizer in a
 /// debug build: 42 ms per update at a 16.7 ms clock, two frames in 30 s).
 pub fn wait(last_tick: Instant, presented_at_tick: u64) {
+    // Held while checking, released only inside `wait_timeout`: a wake-up after the check finds
+    // this clock asleep and wakes it ([`WAKE`]).
+    let mut guard = WAKE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         let now = Instant::now();
         let due = last_tick + frame_interval();
@@ -136,7 +155,7 @@ pub fn wait(last_tick: Instant, presented_at_tick: u64) {
         if now >= until {
             return;
         }
-        std::thread::park_timeout(until - now);
+        guard = WAKE_CV.wait_timeout(guard, until - now).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 

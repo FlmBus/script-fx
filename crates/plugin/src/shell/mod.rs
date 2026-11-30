@@ -1687,7 +1687,9 @@ fn frames() -> impl Stream<Item = Instant> {
     let (mut tx, rx) = mpsc::channel(1);
     std::thread::spawn(move || {
         let forced = std::env::var("SCRIPTFX_FRAME_US").ok().and_then(|v| v.parse().ok());
-        quality::register_clock();
+        // More than one running means an old window's clock hasn't ended yet (it ends at its next
+        // tick, ≤ 250 ms after its window closed).
+        nice_plug::nice_log!("frame clock: started · {} running", quality::clock_started());
         let (mut tick, mut shown) = (Instant::now(), quality::presented());
         loop {
             match forced {
@@ -1703,6 +1705,7 @@ fn frames() -> impl Stream<Item = Instant> {
                 }
             }
         }
+        nice_plug::nice_log!("frame clock: ended · {} running", quality::clock_ended());
     });
     rx
 }
