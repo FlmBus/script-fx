@@ -1107,7 +1107,7 @@ footer { margin-top: 84px; padding-top: 20px; border-top: 1px solid var(--edge);
       <p class="uses">Uses nice-plug-xtask · not part of the plugin</p>
       <ul class="files">
         <li><code>main.rs</code><span><code>cargo xtask bundle scriptfx --release</code> makes <code>ScriptFX.vst3</code> and <code>ScriptFX.clap</code>.</span></li>
-        <li><code>release.rs</code><span><code>cargo xtask release minor</code> cuts a version: bumps it, writes <code>CHANGELOG.md</code>, tags and pushes.</span></li>
+        <li><code>release.rs</code><span><code>cargo xtask release minor</code> cuts a version: bumps it, writes <code>CHANGELOG.md</code>, tags and pushes. <code>auto</code> picks the bump from the commits; the nightly bot uses it.</span></li>
       </ul>
     </article>
 

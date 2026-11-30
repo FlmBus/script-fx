@@ -161,7 +161,7 @@ Cut a version from a clean, up-to-date `main`:
 ```sh
 cargo install git-cliff                # once: writes the changelog
 cargo xtask release minor --dry-run    # preview: the next version and its changelog section
-cargo xtask release minor              # or patch, major, or an exact version such as 0.3.0
+cargo xtask release minor              # or patch, major, auto, or an exact version such as 0.3.0
 ```
 
 It sets the version, adds the version's section to `CHANGELOG.md` (from the commit messages
@@ -169,7 +169,14 @@ since the last version, grouped by type: `feat:`, `fix:`, `docs:` …, see `clif
 afterwards if you like), commits `chore(release): vX.Y.Z`, tags `vX.Y.Z` and pushes both. The
 tag's CI run builds the release, with that changelog section as its notes; a tag that doesn't
 match the version fails CI before anything is built. `--yes` skips the question, `--no-push`
-stops after tagging.
+stops after tagging, `--summary "…"` (or `--summary-file`) puts a short description under the
+version's heading.
+
+`cargo xtask release auto` picks the bump from the commits since the last version (breaking →
+major, minor while 0.x; `feat` → minor; `fix`, `perf`, `refactor` → patch; nothing else counts)
+and cuts nothing until CI has passed on the commit (needs `gh`, logged in). `--check` only says
+whether a release is due (exit code 0 yes, 2 no). The nightly release bot uses it:
+[`docs/release-bot.md`](docs/release-bot.md).
 
 ## Patch model
 
