@@ -1,6 +1,6 @@
 //! One turn through the claude CLI, without applying it:
 //! cargo run -p llm --example ask -- <patches root> <patch folder or -> "<message>" [model]
-//! Questions are asked here: type option numbers ("1 3") or your own words.
+//! Questions are asked here: type option numbers ("1 3"), your own words, or "?" if the question is unclear.
 use llm::{Asking, Cancel, ClaudeCli, Error, Pick, Turn, find_claude, run};
 
 fn main() {
@@ -36,9 +36,13 @@ fn ask(a: Asking) -> Result<Vec<Pick>, Error> {
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).map_err(|e| Error::Failed(e.to_string()))?;
         let nums: Option<Vec<usize>> = line.split_whitespace().map(|w| w.parse().ok()).collect();
+        if line.trim() == "?" {
+            picks.push(Pick { clarify: true, ..Pick::default() });
+            continue;
+        }
         picks.push(match nums.filter(|n| !n.is_empty()) {
-            Some(n) => Pick { labels: n.iter().filter_map(|i| q.options.get(i.wrapping_sub(1))).map(|o| o.label.clone()).collect(), other: String::new() },
-            None => Pick { labels: vec![], other: line.trim().into() },
+            Some(n) => Pick { labels: n.iter().filter_map(|i| q.options.get(i.wrapping_sub(1))).map(|o| o.label.clone()).collect(), other: String::new(), ..Pick::default() },
+            None => Pick { labels: vec![], other: line.trim().into(), ..Pick::default() },
         });
     }
     Ok(picks)
