@@ -1238,6 +1238,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "atomic_float",
+ "ebur128",
  "patch",
  "rustfft",
 ]

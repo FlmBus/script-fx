@@ -89,16 +89,24 @@ Chains are sketches; values are starting points to tune by ear.
 - Needs: factory snapshots; auto-gain would serve the level-matching rule.
 
 ### Master
-- Chain: linear-phase tilt EQ → 3-band `BandSplit` with a compressor per band → `MidSide` (side
-  high-pass, width) → `Clipper` → true-peak `Limiter` → loudness meter.
-- Macros: **Loudness** (target LUFS: drives the input gain into clipper and limiter), **Tone**,
-  **Punch** (band attacks), **Glue** (band thresholds), **Width**, **Ceiling**.
-- Snapshots: Streaming (−14 LUFS, −1 dBTP), Loud (−9), Club (−7), Podcast (−16), Gentle.
-- Surface: short-term loudness over time against the target, true peak, gain reduction.
-- Test: each snapshot lands within ±1 LU of its target on test material; true peak never above
-  the ceiling.
-- Needs: **live loudness (LUFS) and true-peak meter blocks, true-peak limiting, auto-gain**; the
-  AI's `get_analysis` / `request_listen` tools to close the loop.
+**Built 2026-11-30** (`patches/master`).
+- Chain: linear-phase tilt EQ (`LowShelf` + `HighShelf`) → 3-band `BandSplit` (200 Hz, 2.5 kHz)
+  with a compressor per band → `MidSide` (side high-passed at 120 Hz: mono bass; a gain for
+  width) → **`AutoGain` [ `Clipper` → true-peak `Limiter` ]** → `LoudnessMeter`s (short-term,
+  true peak).
+- Loudness is a *target*, not a gain: AutoGain sets the gain going in from the loudness coming out
+  of the clipper and limiter (a closed loop), so whatever the limiter takes away is made up for. It
+  settles in a few seconds and holds through pauses.
+- Macros: **Loudness** (−20 to −6 LUFS), **Ceiling** (−3 to −0.1 dBTP), **Tone** (tilt around
+  1 kHz), **Punch** (the bands' attacks), **Glue** (their thresholds), **Width** (the side's level).
+- Snapshots: Streaming (−14 LUFS, −1 dBTP), Loud (−9), Club (−7, −0.3 dBTP), Podcast (−16),
+  Gentle (−14, little glue).
+- Surface: short-term loudness over the last 15 s against the target (±1 LU band), readouts for
+  short-term LUFS, true peak, the limiter's gain reduction, AutoGain's gain; the six controls.
+- Test: on drum + chord material at −24 dBFS RMS, every snapshot lands within ±1 LU of its target
+  (libebur128, last 5 s) and its true peak stays under its ceiling. (Slow in a debug build: ~70 s;
+  ~3 s optimised.)
+- Not yet: the AI closing the loop (`get_analysis` / `request_listen`, #13).
 
 ### Throw Delay
 **Built 2026-11-29** (`patches/throw-delay`): Throw, Repeats, Dark, Dirt. Time (a macro on the echo's time knob, its range in notes from 1/16 to 1/2: synced, it steps through them; added once block times could sync, the first thing the standard library pulled in). Differences: Duck is not a macro but the Follow → Throw route (amount −100 %, edited in the Matrix). Tested: the first echo at 500 ms at 120 BPM, the third repeat darker than the first.
@@ -241,7 +249,7 @@ Next for it:
 | ~~Library with groups and a one-line description~~ built 2026-11-29: `description` in `Patch.new`; two sections, Standard library and Your patches | all of them |
 | ~~Live surface data: spectrum, waveform, stereo~~ built 2026-11-30 (`Series`; band levels and hits 2026-11-29) | Visualizer, Master, Tamer, passive mode |
 | ~~Macros that drive nothing (read by the surface)~~ built 2026-11-30 (a macro of its own options) | Visualizer, Tape Machine, In Key |
-| Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
+| ~~Live LUFS + true-peak meters, true-peak limiting, auto-gain~~ built 2026-11-30 (`LoudnessMeter`, `Limiter` `true_peak`, `AutoGain`) | Master, level matching |
 | ~~Reverb algorithms: plate, spring~~ built 2026-11-30 (`algorithm` on Reverb) | Room / Plate / Spring |
 | ~~Noise block~~ built 2026-11-30 | Tape Machine |
 | Resonator notes as params | In Key |
@@ -260,5 +268,6 @@ Next for it:
    the options macro and `Series` (2026-11-30).
 4. ~~**Tape Machine**~~ built 2026-11-30 (Noise, Tape speed); ~~**Room / Plate / Spring**~~ built
    2026-11-30 (plate + spring algorithms).
-5. **Master** (meters, true peak, auto-gain), **In Key** (resonator params, key detection).
+5. ~~**Master**~~ built 2026-11-30 (meters, true peak, auto-gain); **In Key** (resonator params, key
+   detection).
 6. Passive mode shows the Visualizer.

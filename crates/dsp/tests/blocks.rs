@@ -950,3 +950,104 @@ fn switching_the_reverb_algorithm_does_not_click() {
     let tone_step = 0.25 * std::f32::consts::TAU * 220.0 / SR * 2.5; // the tone's own slope, with room for the reverb
     assert!(max_step < tone_step, "a jump of {max_step:.4} (tone slope {tone_step:.4})");
 }
+
+/// Programme-like test material: a kick every half second, a noisy snare between, a chord, at
+/// roughly `db` dBFS RMS. Stereo, a little different left and right.
+fn music(db: f32, secs: f32) -> Vec<Frame> {
+    let mut s: u32 = 0x2468_ace1;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        s as f32 / u32::MAX as f32 * 2.0 - 1.0
+    };
+    let raw: Vec<Frame> = (0..(secs * SR) as usize)
+        .map(|i| {
+            let t = i as f32 / SR;
+            let beat = t % 0.5;
+            let kick = (std::f32::consts::TAU * (50.0 + 120.0 * (-beat * 40.0).exp()) * beat).sin() * (-beat * 9.0).exp();
+            let sn = (t + 0.25) % 0.5;
+            let snare = rnd() * (-sn * 22.0).exp() * 0.5;
+            let chord = |d: f32| [220.0f32, 277.18, 329.63].iter().map(|f| 0.08 * (2.0 * ((f * d * t) % 1.0) - 1.0)).sum::<f32>();
+            [kick + snare * 0.9 + chord(1.0), kick + snare * 1.1 + chord(1.004)]
+        })
+        .collect();
+    let rms = (raw.iter().map(|f| (f[0] * f[0] + f[1] * f[1]) * 0.5).sum::<f32>() / raw.len() as f32).sqrt();
+    let g = 10f32.powf(db / 20.0) / rms;
+    raw.into_iter().map(|f| [f[0] * g, f[1] * g]).collect()
+}
+
+/// libebur128's reading of `x`: (integrated LUFS of the last `secs`, true peak dBTP of all of it).
+fn ebu(x: &[Frame], secs: f32) -> (f64, f64) {
+    let read = |x: &[Frame]| {
+        let mut e = ebur128::EbuR128::new(2, SR as u32, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK).unwrap();
+        let flat: Vec<f32> = x.iter().flat_map(|f| *f).collect();
+        e.add_frames_f32(&flat).unwrap();
+        e
+    };
+    let tail = read(&x[x.len() - (secs * SR) as usize..]);
+    let all = read(x);
+    let tp = all.true_peak(0).unwrap().max(all.true_peak(1).unwrap());
+    (tail.loudness_global().unwrap(), 20.0 * tp.log10())
+}
+
+#[test]
+fn true_peak_limiting_keeps_the_peaks_between_samples_under_the_ceiling() {
+    // Loud material plus a quarter-rate sine whose samples all miss its crest.
+    let mut x = music(-8.0, 3.0);
+    for (i, f) in x.iter_mut().enumerate() {
+        let s = 0.9 * (std::f32::consts::TAU * 0.25 * i as f32 + std::f32::consts::FRAC_PI_4).sin();
+        f[0] += s;
+        f[1] += s;
+    }
+    let plain = through("Blocks.Limiter.new('l', { ceiling = -1 })", x.clone());
+    let tp = through("Blocks.Limiter.new('l', { ceiling = -1, true_peak = true })", x.clone());
+    let (_, plain_tp) = ebu(&plain, 1.0);
+    let (_, tp_tp) = ebu(&tp, 1.0);
+    assert!(plain_tp > -0.5, "the sample-peak limiter should let inter-sample peaks through ({plain_tp:.2} dBTP)");
+    assert!(tp_tp <= -1.0, "true-peak limiter: {tp_tp:.2} dBTP over a -1 dB ceiling");
+}
+
+#[test]
+fn auto_gain_lands_on_its_target_even_through_a_limiter() {
+    for target in [-14.0f64, -8.0] {
+        let x = music(-24.0, 14.0);
+        let y = through(
+            &format!("Blocks.AutoGain.new('a', {{ target = {target}, chain = Chain.new {{ Blocks.Limiter.new('l', {{ ceiling = -1, true_peak = true }}) }} }})"),
+            x,
+        );
+        let (lufs, tp) = ebu(&y, 5.0);
+        assert!((lufs - target).abs() <= 1.0, "target {target}: landed at {lufs:.2} LUFS");
+        assert!(tp <= -0.9, "target {target}: true peak {tp:.2} dBTP");
+    }
+}
+
+#[test]
+fn auto_gain_holds_through_silence() {
+    let mut x = music(-30.0, 8.0);
+    let loud_end = x.len();
+    x.extend(vec![[0.0; 2]; (4.0 * SR) as usize]);
+    x.extend(music(-30.0, 2.0));
+    let y = through("Blocks.AutoGain.new('a', { target = -14, chain = Chain.new() })", x);
+    // The same material before and after the pause comes out at the same level: no surge.
+    let before = rms_db(&y[loud_end - (1.0 * SR) as usize..loud_end], 0);
+    let after_start = y.len() - (2.0 * SR) as usize;
+    let after = rms_db(&y[after_start..after_start + (0.5 * SR) as usize], 0);
+    assert!((after - before).abs() < 2.0, "before the pause {before:.1} dB, after {after:.1} dB");
+}
+
+#[test]
+fn loudness_meter_reads_lufs_and_true_peak() {
+    let g = |measure: &str, x: Vec<Frame>| {
+        let mut g = graph(&format!("Blocks.LoudnessMeter.new('m', {{ measure = '{measure}' }})"));
+        let mut y = x;
+        g.process_all(&[0.0; MACRO_SLOTS], &mut y);
+        g.meters()[0].load(Ordering::Relaxed) * 60.0 - 60.0
+    };
+    // A 1 kHz sine at -20 dBFS peak on both channels reads about -20 LUFS (K-weighting +0.7 dB,
+    // two channels +3 dB, the sine's RMS -3 dB, the standard's -0.691).
+    let lufs = g("short_term", sine(1000.0, -20.0, 4.0));
+    assert!((lufs + 20.0).abs() < 0.5, "{lufs:.2} LUFS");
+    let tp = g("true_peak", sine(1000.0, -6.0, 0.5));
+    assert!((tp + 6.0).abs() < 0.5, "{tp:.2} dBTP");
+}

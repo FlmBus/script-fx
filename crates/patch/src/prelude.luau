@@ -616,6 +616,7 @@ define("Invert", "invert", { "channels:channels" })
 define("DCBlock", "dc_block", {})
 define("Noise", "noise", { dB("level", -90, -20, -60, { min_label = "Off" }), choice("color", { "White", "Pink" }, "Pink"), pct("follow", 0, 100, 0) })
 define("Meter", "meter", {}, nil, true)
+define("LoudnessMeter", "loudness_meter", { "measure:short_term|momentary|true_peak" }, nil, true)
 
 -- Distortion
 define("Waveshaper", "waveshaper", { "curve:transfer!", dB("drive", 0, 36, 0), dB("output", -36, 12, 0), pct("mix", 0, 100, 100) })
@@ -677,7 +678,7 @@ define("Stutter", "stutter", { toggle("active", false), ms("length", 10, 2000, 1
 
 -- Dynamics (`detector_chain` on the compressors, Transient, Gate, DeEsser, DynamicEq: the detector
 -- hears the input through that chain, e.g. a high-pass so the bass doesn't pump the compressor)
-define("Limiter", "limiter", { dB("ceiling", -24, 0, -0.3), ms("release", 1, 1000, 80), "lookahead:number" }, check_lookahead, true)
+define("Limiter", "limiter", { dB("ceiling", -24, 0, -0.3), ms("release", 1, 1000, 80), "lookahead:number", "true_peak:boolean" }, check_lookahead, true)
 define("Gate", "gate", { dB("threshold", -80, 0, -40), ratio("ratio", 1, 100, 20), dB("range", 0, 90, 60),
                          ms("attack", 0.1, 100, 1), ms("hold", 0, 500, 20), ms("release", 5, 2000, 150), "lookahead:number",
                          "detector_chain:chain" },
@@ -711,6 +712,7 @@ define("TransientSplit", "transient_split", { pct("sensitivity", 0, 100, 50), ms
 end)
 -- the chain's output goes back into its input `delay` ms later, times `amount` (soft-limited)
 define("Feedback", "feedback", { pct("amount", -99, 99, 50), ms("delay", 0.5, 1000, 10), "chain:chain!" })
+define("AutoGain", "auto_gain", { num("LUFS")("target", -36, -5, -14, { decimals = 1 }), dB("range", 0, 36, 24), "chain:chain!" }, nil, true)
 -- mix (exactly 2 branches): a crossfade, 0 % = first, 100 % = second; without it, the branches are summed
 define("Parallel", "parallel", { "branches:chains!", pct("mix", 0, 100, 50, { optional = true }) }, function(o)
   if #o.branches < 2 then return "needs at least 2 branches" end

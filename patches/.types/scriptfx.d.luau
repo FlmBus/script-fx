@@ -71,6 +71,12 @@ end
 declare extern type DCBlockBlock extends Block with
   params: {}
 end
+declare extern type LoudnessMeterBlock extends MeteredBlock with
+  params: {}
+end
+declare extern type AutoGainBlock extends MeteredBlock with
+  params: { target: Param, range: Param }
+end
 declare extern type MeterBlock extends MeteredBlock with
   params: {}
 end
@@ -320,6 +326,11 @@ declare Blocks: {
   DCBlock: { new: (id: string, o: { oversampling: number? }?) -> DCBlockBlock },
   --- Utility · passive peak meter at this point of the chain (a component `source`, level like Meters.IN)
   Meter: { new: (id: string, o: { oversampling: number? }?) -> MeterBlock },
+  --- Utility · passive loudness meter at this point of the chain (a component `source`): measure
+  --- "short_term" (default: LUFS over 3 s), "momentary" (400 ms) or "true_peak" (dBTP: peaks between
+  --- samples too, held and falling like the peak meters). Its level reads -60..0 as 0..1 (like Meters.IN):
+  --- LUFS = level · 60 - 60
+  LoudnessMeter: { new: (id: string, o: { measure: ("short_term" | "momentary" | "true_peak")?, oversampling: number? }?) -> LoudnessMeterBlock },
 
   --- EQ · bell boost/cut (q default 0.707); phase "minimum" (default) or "linear"
   PeakEq: { new: (id: string, o: EqOptions) -> PeakEqBlock },
@@ -434,8 +445,10 @@ declare Blocks: {
   --- Dynamics · transient shaper, dB boost/cut of attacks / sustain; lookahead ms (0..20, fixed). Meter: gain
   Transient: { new: (id: string, o: { attack: Setting?, sustain: Setting?, lookahead: number?, detector_chain: Chain?, oversampling: number? }) -> TransientBlock },
   --- Dynamics · lookahead peak limiter: ceiling dB (default -0.3), release ms (default 80), lookahead ms
-  --- (fixed number 0..20, default 1.5; adds that much latency). Meter: gain reduction
-  Limiter: { new: (id: string, o: { ceiling: Setting?, release: Setting?, lookahead: number?, oversampling: number? }?) -> LimiterBlock },
+  --- (fixed number 0..20, default 1.5; adds that much latency), true_peak (watch the peaks between
+  --- samples, 4x oversampled: the output's true peak stays under the ceiling; 6 samples more latency).
+  --- Meter: gain reduction
+  Limiter: { new: (id: string, o: { ceiling: Setting?, release: Setting?, lookahead: number?, true_peak: boolean?, oversampling: number? }?) -> LimiterBlock },
   --- Dynamics · gate / downward expander below threshold dB: ratio (default 20 ≈ gate, 2 = gentle
   --- expander), range = max attenuation dB (default 60), attack/hold/release ms (1/20/150), lookahead ms
   --- (0..20, fixed: opens before the hit). Meter: attenuation
@@ -463,6 +476,11 @@ declare Blocks: {
   --- a Parallel for that). Resonators (delay = 1000 / Hz), Karplus-style plucks (a LowPass in the chain),
   --- feedback distortion, custom echoes and reverbs
   Feedback: { new: (id: string, o: { chain: Chain, amount: Setting?, delay: Setting?, oversampling: number? }) -> FeedbackBlock },
+  --- Routing · steers `chain`'s output to target LUFS (-36..-5, default -14): a gain before the chain, set
+  --- from the loudness measured after it, so a limiter in the chain that takes loudness away is made up
+  --- for (a closed loop). Slow (seconds), within ±range dB (default 24); holds in silence and pauses.
+  --- Put the clipper and the limiter inside: the gain drives them. Meter: the gain (0.5 = 0 dB, ±24 dB)
+  AutoGain: { new: (id: string, o: { chain: Chain, target: Setting?, range: Setting?, oversampling: number? }) -> AutoGainBlock },
   --- Routing · every branch gets the full signal, outputs summed; with mix (exactly 2 branches) a
   --- crossfade instead: 0 % = first, 100 % = second. Chain.new() = a dry branch
   Parallel: { new: (id: string, o: { branches: { Chain }, mix: Setting?, oversampling: number? }) -> ParallelBlock },
