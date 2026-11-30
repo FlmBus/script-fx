@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use llm::{Applied, Backend, Cancel, ClaudeCli, Error, Message, Model, OpenAiCompat, Outcome, Progress, Role, Turn};
+use llm::{Applied, Backend, Cancel, ClaudeCli, Error, Message, Model, OpenAiCompat, Outcome, Pick, Progress, Question, Role, Turn};
 
 use crate::listen::CaptureResult;
 use crate::patches_root;
@@ -19,6 +19,8 @@ pub enum Item {
     Reply(String),
     Capture(Arc<CaptureResult>),
     Change(Change),
+    /// The model's questions; the turn waits until they're answered.
+    Ask(Ask),
     Error(String),
     /// A new conversation: the model sees nothing from before it.
     NewChat,
@@ -32,9 +34,21 @@ pub struct Change {
     pub undone: bool,
 }
 
+pub struct Ask {
+    /// The line above the questions.
+    pub reply: String,
+    pub questions: Vec<Question>,
+    /// None: still open (or the turn ended without an answer).
+    pub picks: Option<Vec<Pick>>,
+}
+
 #[derive(Default)]
 struct JobState {
     progress: Option<Progress>,
+    /// Questions the worker waits on, until the log has them.
+    asking: Option<(String, Vec<Question>)>,
+    /// The user's answer, for the waiting worker.
+    picks: Option<Vec<Pick>>,
     done: Option<Result<Outcome, Error>>,
 }
 
@@ -43,6 +57,8 @@ struct Job {
     state: Arc<Mutex<JobState>>,
     thread: Option<JoinHandle<()>>,
     started: Instant,
+    /// The log index of the questions the turn waits on.
+    open: Option<usize>,
 }
 
 impl Drop for Job {
@@ -122,13 +138,25 @@ impl Assistant {
         let thread = std::thread::spawn(move || {
             let work = || {
                 let backend = backend(&ai).map_err(Error::Failed)?;
-                llm::run(&turn, &*backend, &c, &|p| s.lock().unwrap().progress = Some(p))
+                let ask = |a: llm::Asking| {
+                    s.lock().unwrap().asking = Some((a.reply.to_string(), a.questions.to_vec()));
+                    loop {
+                        if c.is_cancelled() {
+                            return Err(Error::Cancelled);
+                        }
+                        if let Some(picks) = s.lock().unwrap().picks.take() {
+                            return Ok(picks);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                    }
+                };
+                llm::run(&turn, &*backend, &c, &|p| s.lock().unwrap().progress = Some(p), &ask)
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
                 .unwrap_or_else(|_| Err(Error::Failed("Something went wrong inside the plugin; nothing changed.".into())));
             s.lock().unwrap().done = Some(result);
         });
-        self.job = Some(Job { cancel, state, thread: Some(thread), started: Instant::now() });
+        self.job = Some(Job { cancel, state, thread: Some(thread), started: Instant::now(), open: None });
         true
     }
 
@@ -138,11 +166,37 @@ impl Assistant {
         }
     }
 
-    /// The finished turn's result, once.
+    /// The finished turn's result, once. Posts the model's questions as they come.
     pub fn poll(&mut self) -> Option<Result<Outcome, Error>> {
-        let done = self.job.as_ref()?.state.lock().unwrap().done.take()?;
+        let j = self.job.as_mut()?;
+        let mut state = j.state.lock().unwrap();
+        if let Some((reply, questions)) = state.asking.take() {
+            j.open = Some(self.log.len());
+            self.log.push(Item::Ask(Ask { reply, questions, picks: None }));
+        }
+        let done = state.done.take()?;
+        drop(state);
         self.job = None;
         Some(done)
+    }
+
+    /// The log index of the questions the turn waits on.
+    pub fn open_question(&self) -> Option<usize> {
+        self.job.as_ref()?.open
+    }
+
+    /// Answers the open questions at `index`; the turn goes on.
+    pub fn answer(&mut self, index: usize, picks: Vec<Pick>) {
+        let Some(j) = self.job.as_mut().filter(|j| j.open == Some(index)) else { return };
+        j.open = None;
+        j.started = Instant::now();
+        let mut state = j.state.lock().unwrap();
+        state.progress = Some(Progress::Thinking);
+        state.picks = Some(picks.clone());
+        drop(state);
+        if let Some(Item::Ask(a)) = self.log.get_mut(index) {
+            a.picks = Some(picks);
+        }
     }
 
     /// What the running turn is doing.
@@ -150,6 +204,8 @@ impl Assistant {
         let j = self.job.as_ref()?;
         let what = if j.cancel.is_cancelled() {
             "Cancelling…".to_string()
+        } else if self.open_question().is_some() {
+            return Some("Waiting for your answer…".into());
         } else {
             match j.state.lock().unwrap().progress {
                 Some(Progress::Checking) => "Checking the patch…".into(),
@@ -173,12 +229,16 @@ impl Assistant {
                     let undone = if c.undone { "; the user undid this" } else { "" };
                     (Role::Assistant, format!("[{what} patch `{}`{undone}]", c.applied.folder))
                 }
+                Item::Ask(a) => {
+                    push(&mut out, Role::Assistant, llm::asked(&a.questions));
+                    match &a.picks {
+                        Some(picks) => (Role::User, llm::answers(&a.questions, picks)),
+                        None => continue,
+                    }
+                }
                 Item::Capture(_) | Item::Error(_) | Item::NewChat => continue,
             };
-            match out.last_mut().filter(|m| m.role == role) {
-                Some(m) => m.text += &format!("\n\n{text}"),
-                None => out.push(Message { role, text }),
-            }
+            push(&mut out, role, text);
         }
         out
     }
@@ -224,6 +284,14 @@ impl Assistant {
                 *connection = found;
             }
         }));
+    }
+}
+
+/// Joins messages in a row from the same side.
+fn push(out: &mut Vec<Message>, role: Role, text: String) {
+    match out.last_mut().filter(|m| m.role == role) {
+        Some(m) => m.text += &format!("\n\n{text}"),
+        None => out.push(Message { role, text }),
     }
 }
 
@@ -306,5 +374,30 @@ mod tests {
         // Nothing sent (AI off): no new chat either.
         assert!(!a.send(&Ai::default(), "x".into(), None, true));
         assert_eq!(a.history()[0].text, "new");
+    }
+
+    #[test]
+    fn questions_and_answers_go_into_the_history() {
+        let q = Question {
+            header: "Tone".into(),
+            question: "Darker or more saturated?".into(),
+            multi: false,
+            options: ["Darker", "Saturated"].map(|l| llm::Choice { label: l.into(), description: String::new() }).to_vec(),
+        };
+        let mut a = Assistant::default();
+        a.log.push(Item::User { text: "make it warmer".into(), capture: None });
+        a.log.push(Item::Ask(Ask { reply: String::new(), questions: vec![q.clone()], picks: None }));
+        // Not answered (the turn was cancelled): only the question.
+        let h = a.history();
+        assert_eq!(h.len(), 2);
+        assert!(h[1].text.contains("Darker / Saturated"));
+        a.log[1] = Item::Ask(Ask { reply: String::new(), questions: vec![q], picks: Some(vec![Pick { labels: vec!["Darker".into()], other: String::new() }]) });
+        a.log.push(Item::Reply("done".into()));
+        let h = a.history();
+        assert_eq!(h.iter().map(|m| m.role).collect::<Vec<_>>(), [Role::User, Role::Assistant, Role::User, Role::Assistant]);
+        assert!(h[2].text.contains("Darker"));
+        // Answering without a waiting turn does nothing.
+        a.answer(1, vec![]);
+        assert_eq!(a.open_question(), None);
     }
 }

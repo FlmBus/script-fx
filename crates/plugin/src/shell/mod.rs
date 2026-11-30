@@ -649,6 +649,10 @@ impl Shell {
                     }
                 }
                 Some(chat::Event::Cancel) => shared.assistant.lock().unwrap().cancel(),
+                Some(chat::Event::Answer(i, picks)) => {
+                    shared.assistant.lock().unwrap().answer(i, picks);
+                    self.chat.to_end();
+                }
                 Some(chat::Event::Undo(i)) => self.undo_change(i, &params, &shared),
                 Some(chat::Event::Detach) => shared.assistant.lock().unwrap().attached = None,
                 Some(chat::Event::Listen) => self.listen.start(&shared),
