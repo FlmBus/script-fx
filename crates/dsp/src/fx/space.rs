@@ -4,6 +4,7 @@
 use patch::chain::{BlockKind, ReverbSpec};
 
 use super::pitch::PitchCore;
+use super::reverbs::{Engine, Plate, Settings, Spring};
 use super::{Allpass, Args, Fx, Line, Timed, mix, pct, time_ms};
 use crate::{Ctx, Frame, Node, P, chain_latency, coef, process_nodes};
 
@@ -105,9 +106,11 @@ struct Shimmer {
     core: PitchCore,
 }
 
-/// Feedback delay network: 8 lines, Householder feedback matrix, damping in the
-/// loop, input diffusion and predelay. With `shimmer`, the output is
-/// pitch-shifted back into the input.
+/// The Reverb block: pre-delay, then one of three engines (`algorithm`): **Room**, the feedback
+/// delay network here (8 lines, Householder feedback matrix, damping in the loop, input
+/// diffusion), **Plate** or **Spring** (`reverbs.rs`). Changing the algorithm crossfades from the
+/// old engine to the new one over [`SWITCH_MS`]. With `shimmer` (the Shimmer block: Room only),
+/// the output is pitch-shifted back into the input.
 struct Reverb {
     size: P,
     decay: P,
@@ -116,12 +119,33 @@ struct Reverb {
     width: P,
     mix: P,
     freeze: P,
+    algorithm: P,
     shimmer: Option<Shimmer>,
     pre: Line,
     diffusers: Vec<Allpass>,
     lines: Vec<Line>,
     lp: [f32; LINES],
     last: f32,
+    /// Plate and Spring (the Reverb block only; Shimmer has neither).
+    others: Option<[Box<dyn Engine>; 2]>,
+    /// The algorithm playing (0 Room, 1 Plate, 2 Spring), the one fading out, and how far.
+    current: usize,
+    previous: usize,
+    fade: f32,
+}
+
+/// How long a change of algorithm crossfades.
+const SWITCH_MS: f32 = 50.0;
+
+/// The Room engine's settings for one block.
+struct RoomSet {
+    len: [f32; LINES],
+    gain: [f32; LINES],
+    damp: f32,
+    in_gain: f32,
+    ratio: f32,
+    amount: f32,
+    mean_gain: f32,
 }
 
 impl Reverb {
@@ -133,8 +157,9 @@ impl Reverb {
             predelay: a.p(&r.predelay),
             width: a.p(&r.width),
             mix: a.p(&r.mix),
-            // Reverb only (Shimmer has none: never frozen).
+            // Reverb only (Shimmer has none: never frozen, always Room).
             freeze: r.freeze.as_ref().map_or(P::constant(0.0), |x| a.p(x)),
+            algorithm: r.algorithm.as_ref().map_or(P::constant(0.0), |x| a.p(x)),
             shimmer: shimmer.then(|| Shimmer {
                 pitch: r.pitch.as_ref().map_or(P::constant(12.0), |x| a.p(x)),
                 amount: r.amount.as_ref().map_or(P::constant(50.0), |x| a.p(x)),
@@ -145,19 +170,78 @@ impl Reverb {
             lines: LINE_MS.iter().map(|&ms| Line::new(a.samples(ms) + 2)).collect(),
             lp: [0.0; LINES],
             last: 0.0,
+            others: r.algorithm.is_some().then(|| -> [Box<dyn Engine>; 2] { [Box::new(Plate::new(a.sr)), Box::new(Spring::new(a.sr))] }),
+            current: usize::MAX,
+            previous: 0,
+            fade: 0.0,
+        }
+    }
+
+    /// One sample through the Room engine (and the shimmer's pitched feedback).
+    fn room(&mut self, v: f32, r: &RoomSet, sr: f32) -> (f32, f32) {
+        let mut v = v;
+        for d in &mut self.diffusers {
+            v = d.tick(v);
+        }
+        if let Some(s) = &mut self.shimmer {
+            // The tail builds up by ~1 / (1 − line gain); scale the pitched
+            // feedback by that so the outer loop stays below unity, and
+            // soft-limit it on top.
+            let fb = r.amount * (1.0 - r.mean_gain) * s.core.process(self.last, r.ratio, 0.05 * sr);
+            v += fb.tanh();
+        }
+        let mut u = [0.0f32; LINES];
+        let mut sum = 0.0;
+        for i in 0..LINES {
+            let s = self.lines[i].tap(r.len[i] - 1.0);
+            self.lp[i] += (1.0 - r.damp) * (s - self.lp[i]);
+            u[i] = self.lp[i];
+            sum += u[i];
+        }
+        // Householder: u - 2/N · sum(u) (energy-preserving).
+        let m = sum * 2.0 / LINES as f32;
+        let (mut l, mut rr) = (0.0, 0.0);
+        for i in 0..LINES {
+            let sign = if i % 4 < 2 { 1.0 } else { -1.0 };
+            self.lines[i].push(v * r.in_gain * sign + r.gain[i] * (u[i] - m));
+            if i % 2 == 0 {
+                l += u[i] * sign;
+            } else {
+                rr += u[i] * sign;
+            }
+        }
+        let (l, rr) = (l * 0.5, rr * 0.5);
+        self.last = 0.5 * (l + rr);
+        (l, rr)
+    }
+
+    /// One sample through engine `which`.
+    fn engine(&mut self, which: usize, x: f32, r: &RoomSet, sr: f32) -> (f32, f32) {
+        match (which, &mut self.others) {
+            (1, Some(o)) => o[0].frame(x),
+            (2, Some(o)) => o[1].frame(x),
+            _ => self.room(x, r, sr),
         }
     }
 }
 
 impl Fx for Reverb {
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
-        let size = 0.25 + 0.75 * pct(self.size.update(ctx));
+        let size_pct = pct(self.size.update(ctx));
+        let size = 0.25 + 0.75 * size_pct;
         let rt60 = self.decay.update(ctx).clamp(0.05, 60.0);
         let frozen = self.freeze.update(ctx) > 0.5;
         let damp = if frozen { 0.0 } else { pct(self.damping.update(ctx)) * 0.85 };
         let predelay = (self.predelay.update(ctx).clamp(0.0, PREDELAY_MAX_MS) * 0.001 * ctx.sr).min(self.pre.max_delay());
         let width = (self.width.update(ctx) / 100.0).clamp(0.0, 2.0);
         let wet = pct(self.mix.update(ctx));
+        let algorithm = if self.others.is_some() { (self.algorithm.update(ctx).round().max(0.0) as usize).min(2) } else { 0 };
+        if algorithm != self.current {
+            // The first block plays at once; later changes crossfade.
+            self.fade = if self.current == usize::MAX { 0.0 } else { 1.0 };
+            self.previous = if self.current == usize::MAX { algorithm } else { self.current };
+            self.current = algorithm;
+        }
         let mut len = [0.0f32; LINES];
         let mut gain = [0.0f32; LINES];
         for i in 0..LINES {
@@ -169,43 +253,34 @@ impl Fx for Reverb {
             Some(s) => (2f32.powf(s.pitch.update(ctx).clamp(-24.0, 24.0) / 12.0), pct(s.amount.update(ctx)) * 4.0),
             None => (1.0, 0.0),
         };
-        let in_gain = if frozen { 0.0 } else { 1.0 / (LINES as f32).sqrt() };
-        let mean_gain = gain.iter().sum::<f32>() / LINES as f32;
+        let room = RoomSet {
+            len,
+            gain,
+            damp,
+            in_gain: if frozen { 0.0 } else { 1.0 / (LINES as f32).sqrt() },
+            ratio,
+            amount,
+            mean_gain: gain.iter().sum::<f32>() / LINES as f32,
+        };
+        if let Some(o) = &mut self.others {
+            let set = Settings { size: size_pct, rt60, damp, frozen };
+            for e in o.iter_mut() {
+                e.set(set, ctx.sr);
+            }
+        }
+        let (current, previous) = (self.current, self.previous);
+        let step = 1.0 / (SWITCH_MS * 0.001 * ctx.sr);
         for f in frames {
             self.pre.push(0.5 * (f[0] + f[1]));
-            let mut v = self.pre.tap(predelay);
-            for d in &mut self.diffusers {
-                v = d.tick(v);
+            // Frozen: no new input reaches the tail (Room handles it with in_gain).
+            let x = if frozen && current != 0 { 0.0 } else { self.pre.tap(predelay) };
+            let (mut l, mut r) = self.engine(current, x, &room, ctx.sr);
+            if self.fade > 0.0 {
+                let (ol, or) = self.engine(previous, x, &room, ctx.sr);
+                l = l * (1.0 - self.fade) + ol * self.fade;
+                r = r * (1.0 - self.fade) + or * self.fade;
+                self.fade = (self.fade - step).max(0.0);
             }
-            if let Some(s) = &mut self.shimmer {
-                // The tail builds up by ~1 / (1 − line gain); scale the pitched
-                // feedback by that so the outer loop stays below unity, and
-                // soft-limit it on top.
-                let fb = amount * (1.0 - mean_gain) * s.core.process(self.last, ratio, 0.05 * ctx.sr);
-                v += fb.tanh();
-            }
-            let mut u = [0.0f32; LINES];
-            let mut sum = 0.0;
-            for i in 0..LINES {
-                let s = self.lines[i].tap(len[i] - 1.0);
-                self.lp[i] += (1.0 - damp) * (s - self.lp[i]);
-                u[i] = self.lp[i];
-                sum += u[i];
-            }
-            // Householder: u - 2/N · sum(u) (energy-preserving).
-            let m = sum * 2.0 / LINES as f32;
-            let (mut l, mut r) = (0.0, 0.0);
-            for i in 0..LINES {
-                let sign = if i % 4 < 2 { 1.0 } else { -1.0 };
-                self.lines[i].push(v * in_gain * sign + gain[i] * (u[i] - m));
-                if i % 2 == 0 {
-                    l += u[i] * sign;
-                } else {
-                    r += u[i] * sign;
-                }
-            }
-            let (l, r) = (l * 0.5, r * 0.5);
-            self.last = 0.5 * (l + r);
             let mid = 0.5 * (l + r);
             let side = 0.5 * (l - r) * width;
             f[0] = mix(f[0], mid + side, wet);

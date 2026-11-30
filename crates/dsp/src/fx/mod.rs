@@ -12,6 +12,7 @@ pub(crate) mod filter;
 mod modulation;
 mod pitch;
 mod rhythm;
+mod reverbs;
 mod space;
 pub(crate) mod utility;
 

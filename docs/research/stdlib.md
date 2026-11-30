@@ -114,14 +114,23 @@ Chains are sketches; values are starting points to tune by ear.
 - Needs: `ms | sync` choice on block times (the knob), possibly a note-value choice for Time.
 
 ### Room / Plate / Spring
-- Chain: `HighPass` + `LowPass` before the reverb (EQ on what goes in) → reverb → `Width` → mix,
-  Follow ducking optional.
-- Macros: **Size**, **Decay**, **Pre-delay** (note values or ms), **Tone**, **Duck**, **Mix**.
+**Built 2026-11-30** (`patches/room-plate-spring`).
+- Chain: a Parallel (dry | wet) with everything on the wet side: `HighPass` + `LowPass` (Tone: EQ
+  on what goes in) → `Reverb` (100 % wet) → Duck (a Parallel crossfading from the untouched tail
+  to a copy whose gain the Follow modulator pulls down while the input is loud).
+- Macros: **Type** (Room / Plate / Spring: the reverb's `algorithm`, so a three-way choice),
+  **Size**, **Decay** (0.3–8 s), **Pre-delay** (0–150 ms), **Tone** (darker and fuller ↔ brighter
+  and thinner), **Duck**, **Mix** (all the way up on a send: only the reverb).
 - Snapshots: Small room, Drum room, Vocal plate, Bright plate, Spring (guitar amp), Spring (dub).
-- Test: decay time within 15 % of the knob; the spring has its typical dispersive "boing" (chirp
-  in the impulse response).
-- Needs: **reverb algorithms** (plate: dense, fast build-up; spring: dispersive all-pass chain
-  with its chirp) — today there is one FDN reverb. Later: convolution for measured rooms.
+- Tests: Mix 0 is the input; on a send no dry signal; decay within 20 % of the macro for every
+  type (the block itself: within 15 % at no damping); Duck pulls the tail down by more than 6 dB
+  under a held tone. The block: the spring's highs arrive ≥ 4 ms after its lows on the first pass
+  (the chirp), the plate's don't; switching algorithms mid-tone doesn't click (50 ms crossfade).
+- New along the way: the Reverb block's **`algorithm`**: Room (the FDN, unchanged), **Plate**
+  (Dattorro 1997) and **Spring** (two springs, each a loop of 80 stretched all-passes and a
+  delay; filters outside the loop, so the decay is what the knob says). `dsp/src/fx/reverbs.rs`.
+- Not yet: **pre-delay in note values** (the Reverb's `predelay` isn't a synced knob; its 0–500 ms
+  range doesn't fit the note list well), and convolution for measured rooms.
 
 ### Tape Machine
 **Built 2026-11-30** (`patches/tape-machine`, replaces Tape Glow, which stays in `test-patches/`).
@@ -233,7 +242,7 @@ Next for it:
 | ~~Live surface data: spectrum, waveform, stereo~~ built 2026-11-30 (`Series`; band levels and hits 2026-11-29) | Visualizer, Master, Tamer, passive mode |
 | ~~Macros that drive nothing (read by the surface)~~ built 2026-11-30 (a macro of its own options) | Visualizer, Tape Machine, In Key |
 | Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
-| Reverb algorithms: plate, spring | Room / Plate / Spring |
+| ~~Reverb algorithms: plate, spring~~ built 2026-11-30 (`algorithm` on Reverb) | Room / Plate / Spring |
 | ~~Noise block~~ built 2026-11-30 | Tape Machine |
 | Resonator notes as params | In Key |
 | Key detection in the analysis; the AI's layer-2 tools | In Key, Master |
@@ -249,7 +258,7 @@ Next for it:
    factory patches moved to `test-patches/`. Their snapshots wait for step 1.
 3. ~~**Visualizer**~~ built: band levels + hits, soft components (2026-11-29); its four styles,
    the options macro and `Series` (2026-11-30).
-4. ~~**Tape Machine**~~ built 2026-11-30 (Noise, Tape speed); **Room / Plate / Spring** (plate +
-   spring algorithms).
+4. ~~**Tape Machine**~~ built 2026-11-30 (Noise, Tape speed); ~~**Room / Plate / Spring**~~ built
+   2026-11-30 (plate + spring algorithms).
 5. **Master** (meters, true peak, auto-gain), **In Key** (resonator params, key detection).
 6. Passive mode shows the Visualizer.

@@ -310,9 +310,63 @@ fn tape_machine_drive_adds_colour_not_level() {
     assert!(change.abs() < 2.5, "Drive 0 → 1 changes the level by {change:.1} dB");
 }
 
+// ---------------------------------------------------------------- Room / Plate / Spring
+
+/// RT60 (left channel) by Schroeder's backward integration: −5 to −25 dB, times 3.
+fn rt60(ir: &[Frame]) -> f32 {
+    let mut edc: Vec<f64> = ir.iter().map(|f| (f[0] as f64).powi(2)).collect();
+    for i in (0..edc.len() - 1).rev() {
+        edc[i] += edc[i + 1];
+    }
+    let total = edc[0].max(1e-30);
+    let at = |level: f64| (0..edc.len()).find(|&i| 10.0 * (edc[i] / total).max(1e-30).log10() <= level).unwrap_or(edc.len()) as f32 / SR;
+    3.0 * (at(-25.0) - at(-5.0))
+}
+
+fn impulse(secs: f32) -> Vec<Frame> {
+    let mut x = vec![[0.0f32; 2]; (secs * SR) as usize];
+    x[0] = [1.0, 1.0];
+    x
+}
+
+#[test]
+fn reverb_mix_at_zero_is_the_input_and_full_is_only_the_reverb() {
+    let p = load("room-plate-spring");
+    let x = noise(-12.0, 0.5);
+    let y = run(&p, &[("mix", 0.0)], &x);
+    assert!(y.iter().zip(&x).all(|(a, b)| (a[0] - b[0]).abs() < 1e-5), "Mix 0 must be the input");
+    // On a send: the impulse itself doesn't come through, only the reverb after its pre-delay.
+    let y = run(&p, &[("mix", 1.0), ("predelay", 0.2)], &impulse(0.1));
+    let before = y[..(0.02 * SR) as usize].iter().fold(0.0f32, |m, f| m.max(f[0].abs()));
+    assert!(before < 0.01, "dry signal on a send: {before}");
+}
+
+#[test]
+fn reverb_decay_follows_the_macro_for_every_type() {
+    let p = load("room-plate-spring");
+    for (ty, name) in [(0.0, "Room"), (0.5, "Plate"), (1.0, "Spring")] {
+        for decay in [0.3f32, 0.6] {
+            let want = 0.3 * (8.0f32 / 0.3).powf(decay);
+            let ir = run(&p, &[("type", ty), ("decay", decay), ("mix", 1.0), ("tone", 1.0), ("predelay", 0.0)], &impulse(want * 2.0 + 0.5));
+            let t = rt60(&ir);
+            assert!((t - want).abs() <= 0.2 * want, "{name}: RT60 {t:.2} s for {want:.2} s");
+        }
+    }
+}
+
+#[test]
+fn reverb_ducks_while_the_input_plays() {
+    let p = load("room-plate-spring");
+    let x = sine(440.0, -12.0, 1.5);
+    // The reverb alone (Mix 1) while the tone holds: quieter with Duck up.
+    let level = |duck: f32| rms_db(tail(&run(&p, &[("duck", duck), ("mix", 1.0)], &x)));
+    let drop = level(0.0) - level(1.0);
+    assert!(drop > 6.0, "Duck pulls the reverb down by only {drop:.1} dB");
+}
+
 #[test]
 fn every_factory_snapshot_loads_and_differs_from_init() {
-    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine"] {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "room-plate-spring"] {
         let p = load(name);
         assert!(p.snapshots.len() >= 3, "{name}: {} snapshots", p.snapshots.len());
         let x = noise(-14.0, 0.5);
@@ -340,7 +394,7 @@ fn every_factory_snapshot_loads_and_differs_from_init() {
 
 #[test]
 fn every_factory_patch_is_quiet_on_silence_and_finite_on_noise() {
-    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "visualizer"] {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "room-plate-spring", "visualizer"] {
         let p = load(name);
         let y = run(&p, &[], &vec![[0.0; 2]; 4800]);
         assert!(y.iter().all(|f| f[0].abs() < 1e-6 && f[1].abs() < 1e-6), "{name}: noise out of silence");

@@ -124,7 +124,8 @@ true; P2 = expected by producers; P3 = nice to have.
 
 - **P2 · Convolution** (impulse responses from the patch folder: rooms, cabinets, hardware);
   needs partitioned FFT convolution.
-- **P2 · Reverb algorithms** (plate, room, hall, spring) and controls (early reflections, diffusion,
+- **P2 · Reverb algorithms** (plate, room, hall, spring; **plate and spring built 2026-11-30** as the
+  Reverb's `algorithm`: Room = the FDN, Plate = Dattorro, Spring = dispersive all-passes) and controls (early reflections, diffusion,
   modulation, low/high decay multipliers, ducking).
 - **P2 · Delay:** ducking (by its own input), multi-tap, reverse, tape/analog character (partly
   via `feedback_chain` with `Tape`/filters already), diffusion.

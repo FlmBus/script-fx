@@ -867,3 +867,86 @@ fn noise_follows_the_signal() {
     let level = rms_db(&added[(SR * 0.5) as usize..], 0);
     assert!((level + 40.0).abs() < 1.5, "{level:.2} dB RMS under the tone");
 }
+
+/// RT60 of an impulse response (left channel) by Schroeder's backward integration: the time from
+/// −5 to −25 dB on the energy decay curve, times 3.
+fn rt60(ir: &[Frame]) -> f32 {
+    let mut edc: Vec<f64> = ir.iter().map(|f| (f[0] as f64).powi(2)).collect();
+    for i in (0..edc.len() - 1).rev() {
+        edc[i] += edc[i + 1];
+    }
+    let total = edc[0].max(1e-30);
+    let db = |i: usize| 10.0 * (edc[i] / total).max(1e-30).log10();
+    let at = |level: f64| (0..edc.len()).find(|&i| db(i) <= level).unwrap_or(edc.len()) as f32 / SR;
+    3.0 * (at(-25.0) - at(-5.0))
+}
+
+fn reverb_ir(algorithm: &str, decay: f32, secs: f32) -> Vec<Frame> {
+    through(
+        &format!("Blocks.Reverb.new('r', {{ algorithm = '{algorithm}', decay = {decay}, damping = 0, mix = 100, size = 50 }})"),
+        impulse((SR * secs) as usize),
+    )
+}
+
+#[test]
+fn every_reverb_algorithm_decays_as_long_as_its_knob_says() {
+    for algorithm in ["Room", "Plate", "Spring"] {
+        for decay in [1.0f32, 2.5] {
+            let ir = reverb_ir(algorithm, decay, decay * 2.0 + 0.5);
+            assert!(all_finite(&ir), "{algorithm}: not finite");
+            let t = rt60(&ir);
+            assert!((t - decay).abs() <= 0.15 * decay, "{algorithm}: RT60 {t:.2} s for a decay of {decay} s");
+        }
+    }
+}
+
+/// When a frequency's energy arrives: the centre of the energy of the tone's band in the first
+/// `window` of the response (a short band-pass by Goertzel over sliding windows).
+fn arrival(ir: &[Frame], hz: f32, window: usize) -> f32 {
+    let w = 256;
+    let mut best = (0.0f32, 0.0f32);
+    let mut sum = (0.0f32, 0.0f32);
+    for start in (0..window.saturating_sub(w)).step_by(32) {
+        let seg: Vec<Frame> = ir[start..start + w].to_vec();
+        let e = 10f32.powf(tone_db(&seg, hz, 0) / 10.0);
+        sum.0 += e * (start + w / 2) as f32;
+        sum.1 += e;
+        if e > best.1 {
+            best = ((start + w / 2) as f32, e);
+        }
+    }
+    sum.0 / sum.1.max(1e-30) / SR
+}
+
+#[test]
+fn the_spring_chirps_and_the_plate_does_not() {
+    // The first pass through the spring (before the loop brings it back): the highs come later.
+    let first = (0.025 * SR) as usize;
+    let spring = reverb_ir("Spring", 2.0, 0.2);
+    let lag = arrival(&spring, 3500.0, first) - arrival(&spring, 500.0, first);
+    assert!(lag > 0.004, "spring: 3.5 kHz arrives {:.1} ms after 500 Hz, want a chirp", lag * 1000.0);
+    // The plate is dense and not dispersive like that.
+    let plate = reverb_ir("Plate", 2.0, 0.2);
+    let window = (0.05 * SR) as usize;
+    let lag = arrival(&plate, 3500.0, window) - arrival(&plate, 500.0, window);
+    assert!(lag.abs() < 0.004, "plate: {:.1} ms between highs and lows", lag * 1000.0);
+}
+
+#[test]
+fn switching_the_reverb_algorithm_does_not_click() {
+    // A held tone into the reverb; the algorithm changes mid-way: no jump bigger than the tone's.
+    let p = load("Blocks.Reverb.new('r', { algorithm = 'Room', mix = 50, decay = 2 })", "");
+    let alg = p.param_index("r.algorithm").unwrap();
+    let mut free = p.default_param_values();
+    let mut g = Graph::build(&p, SR, &free);
+    let mut x = sine(220.0, -12.0, 1.0);
+    let half = x.len() / 2;
+    let (a, b) = x.split_at_mut(half);
+    g.process_all(&[0.0; MACRO_SLOTS], a);
+    free[alg] = 1.0;
+    g.free_values()[alg].store(1.0, Ordering::Relaxed);
+    g.process_all(&[0.0; MACRO_SLOTS], b);
+    let max_step = x.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0f32, f32::max);
+    let tone_step = 0.25 * std::f32::consts::TAU * 220.0 / SR * 2.5; // the tone's own slope, with room for the reverb
+    assert!(max_step < tone_step, "a jump of {max_step:.4} (tone slope {tone_step:.4})");
+}
