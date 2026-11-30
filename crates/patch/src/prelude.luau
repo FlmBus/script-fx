@@ -415,7 +415,7 @@ local function knob(unit, log)
     end
     return { name = name, kind = o.list and "settings" or "setting", required = o.required, optional = o.optional,
              meta = { unit = o.unit or unit, min = min, max = max, default = default, decimals = decimals,
-                      scale = (log and min > 0) and "log" or nil, step = o.step } }
+                      scale = (log and min > 0) and "log" or nil, step = o.step, min_label = o.min_label } }
   end
 end
 local dB, pct, hz, ms, sec = knob("dB"), knob("%"), knob("Hz", true), knob("ms", true), knob("s", true)
@@ -450,7 +450,7 @@ local function block_param(block_id, name, display, meta, value)
   return setmetatable({ id = block_id .. "." .. name, name = display, min = meta.min, max = meta.max,
                         default = value or meta.default, unit = meta.unit, decimals = meta.decimals,
                         scale = meta.scale, step = meta.step, options = meta.options, fixed = meta.fixed,
-                        __ref = "param." .. block_id .. "." .. name }, Param)
+                        min_label = meta.min_label, __ref = "param." .. block_id .. "." .. name }, Param)
 end
 
 -- `check(o)` returns an error message for constraints between options.
@@ -614,6 +614,7 @@ define("Haas", "haas", { ms("delay", -40, 40, 10), "channel:side" })
 define("DelayLine", "delay_line", { ms("time", 0, 50, 0, { decimals = 2 }) })
 define("Invert", "invert", { "channels:channels" })
 define("DCBlock", "dc_block", {})
+define("Noise", "noise", { dB("level", -90, -20, -60, { min_label = "Off" }), choice("color", { "White", "Pink" }, "Pink"), pct("follow", 0, 100, 0) })
 define("Meter", "meter", {}, nil, true)
 
 -- Distortion
@@ -624,7 +625,8 @@ define("Rectifier", "rectifier", { "mode:half|full", pct("mix", 0, 100, 100) })
 define("Bitcrusher", "bitcrusher", { num("bits")("bits", 1, 24, 8, { decimals = 0 }),
                                      hz("rate", 100, 48000, 8000, { optional = true }), pct("mix", 0, 100, 100) })
 define("RingMod", "ring_mod", { hz("freq", 1, 5000, 200), pct("mix", 0, 100, 100) })
-define("Tape", "tape", { dB("drive", 0, 24, 6), pct("wow", 0, 100, 0), pct("flutter", 0, 100, 0), pct("mix", 0, 100, 100) })
+define("Tape", "tape", { dB("drive", 0, 24, 6), pct("wow", 0, 100, 0), pct("flutter", 0, 100, 0), pct("mix", 0, 100, 100),
+                         choice("speed", { "7.5 ips", "15 ips", "30 ips" }, "30 ips") })
 
 -- Filter
 define("MorphFilter", "morph_filter", { hz("freq", 20, 20000, 1000), pct("morph", 0, 100, 0), pct("resonance", 0, 100, 0) })
@@ -991,7 +993,8 @@ return function(p)
       index[prm] = #params
       params[#params + 1] = { id = prm.id, name = prm.name, min = prm.min, max = prm.max,
                               default = prm.default, unit = prm.unit, decimals = prm.decimals, scale = prm.scale,
-                              step = prm.step, options = prm.options, fixed = prm.fixed, timed = prm.timed }
+                              step = prm.step, options = prm.options, fixed = prm.fixed, timed = prm.timed,
+                              min_label = prm.min_label }
     end
     return index[prm]
   end

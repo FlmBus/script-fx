@@ -39,6 +39,7 @@ pub(super) fn draws(kind: &BlockKind) -> bool {
             | BlockKind::RingMod { .. }
             | BlockKind::Rectifier { .. }
             | BlockKind::Tape { .. }
+            | BlockKind::Noise { .. }
             | BlockKind::Reverb(_)
             | BlockKind::Shimmer(_)
             | BlockKind::PitchShift { .. }
@@ -84,7 +85,16 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
         },
         BlockKind::RingMod { freq, mix } => join(&[("carrier ", freq), ("mix ", mix)]),
         BlockKind::Rectifier { mode, mix } => format!("{} wave · mix {}", if *mode == RectifyMode::Full { "full" } else { "half" }, show(mix)),
-        BlockKind::Tape { drive, wow, flutter, .. } => join(&[("drive ", drive), ("wow ", wow), ("flutter ", flutter)]),
+        BlockKind::Tape { drive, wow, flutter, speed, .. } => join(&[("", speed), ("drive ", drive), ("wow ", wow), ("flutter ", flutter)]),
+        BlockKind::Noise { level, color, follow } => {
+            if v(level) <= dsp::NOISE_OFF_DB {
+                "off".into()
+            } else if v(follow) > 0.5 {
+                format!("{} at {} · follows the signal {}", show(color).to_lowercase(), show(level), show(follow))
+            } else {
+                format!("{} at {}", show(color).to_lowercase(), show(level))
+            }
+        }
         BlockKind::Reverb(r) => join(&[("", &r.decay), ("damping ", &r.damping), ("predelay ", &r.predelay)]),
         BlockKind::Shimmer(r) => match (&r.pitch, &r.amount) {
             (Some(p), Some(a)) => format!("{} · {} · amount {}", show(&r.decay), show(p), show(a)),
@@ -171,7 +181,8 @@ pub(super) fn draw(f: &mut Frame, plot: Plot, kind: &BlockKind, v: V, tempo: f32
             let shape = move |x: f32| Some(x + mix * (if full { x.abs() } else { x.max(0.0) * 2.0 } - x));
             let _ = shaper(f, plot, &shape, None);
         }
-        BlockKind::Tape { drive, wow, flutter, .. } => tape(f, plot, v(drive), v(wow) / 100.0, v(flutter) / 100.0),
+        BlockKind::Tape { drive, wow, flutter, speed, .. } => tape(f, plot, v(drive), v(wow) / 100.0, v(flutter) / 100.0, v(speed)),
+        BlockKind::Noise { level, color, .. } => noise(f, plot, v(level), v(color) > 0.5),
         BlockKind::Reverb(r) => reverb(f, plot, v(&r.decay), v(&r.damping) / 100.0, v(&r.predelay)),
         BlockKind::Shimmer(r) => shimmer(f, plot, v(&r.decay), v(&r.predelay), r.pitch.as_ref().map_or(12.0, v), r.amount.as_ref().map_or(50.0, v) / 100.0),
         BlockKind::PitchShift { semitones, .. } => pitch_shift(f, plot, v(semitones)),
@@ -602,11 +613,13 @@ fn ring_mod(f: &mut Frame, plot: Plot, carrier: f32) {
 
 /// The tape's colour (head bump, top-end loss; drive deepens both) and wow & flutter as pitch
 /// drifting over two seconds. An illustration.
-fn tape(f: &mut Frame, plot: Plot, drive: f32, wow: f32, flutter: f32) {
+fn tape(f: &mut Frame, plot: Plot, drive: f32, wow: f32, flutter: f32, speed: f32) {
     let top = Plot { h: plot.h - 46.0, ..plot };
     let fr = Freq::new(top, -12.0, 6.0);
     fr.grid(f);
-    let mag = |hz: f32| db(peak(hz, 70.0, 1.1, 1.5 + drive * 0.15) * lp2(hz, 18000.0 - drive * 300.0, 0.6));
+    // The speed's head bump and roll-off (`dsp::TAPE_SPEEDS`), a little more of both with drive.
+    let (bump_hz, bump_db, roll_off) = dsp::TAPE_SPEEDS[(speed.round().max(0.0) as usize).min(dsp::TAPE_SPEEDS.len() - 1)];
+    let mag = |hz: f32| db(peak(hz, bump_hz, 1.0, bump_db + drive * 0.05) * lp2(hz, roll_off - drive * 150.0, 0.6));
     f.stroke(&fr.func(240, mag), curve());
     let lane = Plot { x: fr.p.x, y: plot.y + plot.h - 34.0, w: fr.p.w, h: 34.0 };
     let m = lane.y + lane.h / 2.0;
@@ -618,6 +631,18 @@ fn tape(f: &mut Frame, plot: Plot, drive: f32, wow: f32, flutter: f32) {
         wow * (s * TAU * 0.6).sin() * 0.8 + flutter * ((s * TAU * 9.0).sin() * 0.25 + (s * TAU * 16.0 + 1.0).sin() * 0.12)
     };
     f.stroke(&Path::new(|b| polyline(b, (0..=300).map(|i| { let u = i as f32 / 300.0; Point::new(lane.px(u), m - dev(u).clamp(-1.0, 1.0) * lane.h / 2.0) }))), curve().with_width(1.4));
+}
+
+/// The noise's spectrum against the level: white is flat, pink falls 3 dB per octave (drawn
+/// through its level at 1 kHz). Off: no line.
+fn noise(f: &mut Frame, plot: Plot, level_db: f32, pink: bool) {
+    let fr = Freq::new(plot, -96.0, -12.0);
+    fr.grid(f);
+    if level_db <= dsp::NOISE_OFF_DB {
+        return;
+    }
+    let mag = |hz: f32| level_db - if pink { 3.0 * (hz / 1000.0).log2() } else { 0.0 };
+    f.stroke(&fr.func(120, mag), curve());
 }
 
 // ---- space -------------------------------------------------------------------------------------

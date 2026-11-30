@@ -273,6 +273,14 @@ pub enum BlockKind {
     },
     /// Removes DC offset (one-pole high-pass at 5 Hz).
     DcBlock,
+    /// Adds noise to the signal: `level` dB (its lowest, −90, is off), `color` (a choice: white,
+    /// pink), `follow` % (how much the input's level shapes it: 0 = steady, 100 = only as loud as
+    /// the signal lets it be). Each channel its own noise. Tape hiss, vinyl, dither, air.
+    Noise {
+        level: ParamRef,
+        color: ParamRef,
+        follow: ParamRef,
+    },
     /// Passive level meter at this point of the chain (peak, like the in/out meters).
     Meter,
     /// Encodes to mid/side, runs `mid` and `side` (each in mono), decodes.
@@ -328,12 +336,14 @@ pub enum BlockKind {
         freq: ParamRef,
         mix: ParamRef,
     },
-    /// Tape: asymmetric saturation, head bump, HF loss, wow and flutter.
+    /// Tape: asymmetric saturation, head bump, HF loss, wow and flutter. `speed` (a choice: 7.5,
+    /// 15, 30 ips) moves the head bump and the HF roll-off together, as on a real machine.
     Tape {
         drive: ParamRef,
         wow: ParamRef,
         flutter: ParamRef,
         mix: ParamRef,
+        speed: ParamRef,
     },
     // ---------------------------------------------------------------- filter
     /// State-variable filter morphing LP (0 %) → BP (50 %) → HP (100 %).

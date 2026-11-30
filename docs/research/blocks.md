@@ -160,8 +160,9 @@ each of these multiplies what the existing blocks can do.
 - **AllPass / PhaseRotate:** shifts phase, not level (frequency, order). Phase alignment between
   tracks or bands, taming asymmetric peaks before a limiter, a building block for phasers and
   diffusion. The biquad shape exists internally (`EqShape::AllPass`).
-- **Noise:** white or pink at a level, optionally shaped by the input's envelope (gated or
-  breathing): tape hiss, vinyl, transient enhancement, dither.
+- **Noise** (**built 2026-11-30**, for Tape Machine's hiss): white or pink at a level (dB RMS;
+  the lowest, −90, is off), optionally shaped by the input's envelope (`follow`: breathing):
+  tape hiss, vinyl, transient enhancement, dither.
 - **Oscillator:** sine (and the LFO shapes) at a frequency, optionally tracking the input's pitch:
   sub-bass reinforcement, test tones, ring-mod carriers that follow the note.
 - **Slew:** limits how fast the signal changes (rise / fall per ms): softens edges, a smoother
@@ -202,7 +203,7 @@ each of these multiplies what the existing blocks can do.
 
 First **DelayLine**, **TransientSplit**, **Feedback**: they multiply the most and are each small
 on what exists (delay line, transient detector, latency alignment of sub-chains). Then AllPass,
-Noise, Slew; Oscillator with pitch tracking needs a pitch detector (shared with §4's pitch items).
+Noise (built), Slew; Oscillator with pitch tracking needs a pitch detector (shared with §4's pitch items).
 
 ## 6. Consequences for the engine
 
