@@ -397,6 +397,13 @@ impl IcedEditorState {
         self.open.load(Ordering::Acquire)
     }
 
+    /// PATCH(scriptfx): the track information the host gave last, without taking the change flag.
+    /// The plugin reads it with no window open (another instance's multi-track Listen names its
+    /// tracks): the host reports to the editor object, which exists from the plugin's start.
+    pub fn track_info(&self) -> TrackInfo {
+        self.track_info.lock().unwrap().clone()
+    }
+
     /// Returns the new track information if it has changed since the previous call.
     pub fn new_track_info(&self) -> Option<TrackInfo> {
         if self.track_info_changed.swap(false, Ordering::Acquire) {

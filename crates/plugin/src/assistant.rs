@@ -77,6 +77,8 @@ pub struct Assistant {
     pub log: Vec<Item>,
     /// Goes with the next message.
     pub attached: Option<Arc<CaptureResult>>,
+    /// Which of the attached capture's tracks go along (all, until the user unticks some).
+    pub include: Vec<bool>,
     job: Option<Job>,
     /// Helper threads (login check, keychain) and the settings sheet's status line.
     helpers: Vec<JoinHandle<()>>,
@@ -106,7 +108,19 @@ impl Drop for Assistant {
 impl Assistant {
     pub fn capture_done(&mut self, result: Arc<CaptureResult>) {
         self.log.push(Item::Capture(result.clone()));
+        self.include = vec![true; result.tracks.len()];
         self.attached = Some(result);
+    }
+
+    /// Ticks or unticks a track of the attached capture. The last ticked one stays (Detach
+    /// drops the whole capture).
+    pub fn toggle_track(&mut self, index: usize) {
+        let ticked = self.include.iter().filter(|t| **t).count();
+        if let Some(t) = self.include.get_mut(index)
+            && (!*t || ticked > 1)
+        {
+            *t = !*t;
+        }
     }
 
     /// Starts a turn, in a new conversation if `fresh` (an attached capture goes along).
@@ -123,7 +137,7 @@ impl Assistant {
             self.log.push(Item::NewChat);
         }
         let history = self.history();
-        let capture = self.attached.take();
+        let capture = self.attached.take().map(|c| Arc::new(c.only(&self.include)));
         let turn = Turn {
             root: patches_root(),
             current,

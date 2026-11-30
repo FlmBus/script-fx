@@ -22,6 +22,8 @@ pub struct Chat {
     log: Vec<Entry>,
     /// Goes with the next message.
     attached: Option<Arc<CaptureResult>>,
+    /// Which of its tracks (`Assistant::include`).
+    include: Vec<bool>,
     /// What the running turn is doing.
     activity: Option<String>,
     /// The log shows its end: new entries scroll into view. Scrolling up to read turns it off.
@@ -82,6 +84,8 @@ pub enum Message {
     CancelListen,
     CycleLength,
     Detach,
+    /// Tick or untick a track of the attached capture.
+    ToggleTrack(usize),
     Scrolled(scrollable::Viewport),
     /// Card at this log index, question, option.
     Pick(usize, usize, usize),
@@ -108,12 +112,13 @@ pub enum Event {
     StopListen,
     CancelListen,
     CycleLength,
+    ToggleTrack(usize),
     Answer(usize, Vec<Pick>),
 }
 
 impl Chat {
     pub fn new() -> Self {
-        Self { draft: text_editor::Content::new(), log: Vec::new(), attached: None, activity: None, at_end: true, follow: 0 }
+        Self { draft: text_editor::Content::new(), log: Vec::new(), attached: None, include: Vec::new(), activity: None, at_end: true, follow: 0 }
     }
 
     /// Once per frame: what's new in the conversation.
@@ -157,6 +162,7 @@ impl Chat {
             }
         }
         self.attached = a.attached.clone();
+        self.include.clone_from(&a.include);
         self.activity = a.activity();
     }
 
@@ -199,6 +205,7 @@ impl Chat {
             Message::CancelListen => return Some(Event::CancelListen),
             Message::CycleLength => return Some(Event::CycleLength),
             Message::Detach => return Some(Event::Detach),
+            Message::ToggleTrack(i) => return Some(Event::ToggleTrack(i)),
             Message::Scrolled(v) => {
                 let y = v.relative_offset().y;
                 // NaN: everything fits.
@@ -312,10 +319,18 @@ impl Chat {
                     Some(Message::Listen)
                 ),
                 sheet::small(sheet::label(format!("{:.0} s ▾", seconds)), Some(Message::CycleLength)),
-                text("captures attach to the next message").size(11).font(theme::font::PAPER).color(theme::c().paper_muted),
+                text("records every ScriptFX; pick the tracks after").size(11).font(theme::font::PAPER).color(theme::c().paper_muted),
             ]
             .spacing(5)
             .align_y(Center)
+            .into(),
+            Status::Following => row![
+                icons::icon(icons::HEADPHONES, 11.0, 2.2, theme::c().signal_ink),
+                text("Another ScriptFX is recording this track for its Listen.").size(11.5).font(theme::font::PAPER).color(theme::c().paper_ink),
+            ]
+            .spacing(6)
+            .align_y(Center)
+            .height(26)
             .into(),
             Status::Armed | Status::Recording { .. } | Status::Analyzing => {
                 let what = match status {
@@ -352,9 +367,13 @@ impl Chat {
             );
         }
         if let Some(c) = &self.attached {
+            if c.tracks.len() > 1 {
+                footer = footer.push(track_picks(c, &self.include));
+            }
+            let ticked = self.include.iter().filter(|t| **t).count();
             footer = footer.push(
                 row![
-                    capture_chip(c),
+                    capture_chip(c, (c.tracks.len() > 1).then_some(ticked)),
                     button(container(icons::icon(icons::CLOSE, 9.0, 2.5, theme::c().paper_muted)).center(Fill))
                         .on_press(Message::Detach)
                         .width(20)
@@ -397,11 +416,53 @@ impl Chat {
     }
 }
 
-fn capture_chip<'a>(c: &CaptureResult) -> Element<'a, Message> {
+/// The attached capture's tracks as pills to tick: which of them go with the next message.
+fn track_picks<'a>(c: &CaptureResult, include: &[bool]) -> Element<'a, Message> {
+    let pills = c.tracks.iter().enumerate().map(|(i, t)| {
+        let on = include.get(i).copied().unwrap_or(true);
+        let col = theme::c();
+        let dot_color = t.color.map_or(col.paper_muted, |[r, g, b]| nice_plug_iced::iced::Color::from_rgb8(r, g, b));
+        let mut name = t.display_name(i);
+        if t.silent {
+            name.push_str(" · silent");
+        }
+        let label = row![
+            container(space::horizontal().width(7).height(7)).style(move |_: &Theme| container::Style {
+                background: Some(if on { dot_color } else { theme::alpha(dot_color, 0.35) }.into()),
+                border: Border { radius: theme::radius(3.5), ..Default::default() },
+                ..Default::default()
+            }),
+            text(name).size(11).font(if t.focus { theme::font::PAPER_SEMIBOLD } else { theme::font::PAPER }).color(if on { col.paper_ink } else { col.paper_muted }),
+            icons::icon(if on { icons::CHECK } else { icons::PLUS }, 8.0, 2.5, if on { col.paper_ink } else { col.paper_muted }),
+        ]
+        .spacing(6)
+        .align_y(Center);
+        button(label)
+            .on_press(Message::ToggleTrack(i))
+            .padding(Padding { top: 3.0, bottom: 3.0, left: 9.0, right: 9.0 })
+            .style(move |t: &Theme, s| {
+                let mut st = theme::paper_bare(t, s);
+                st.border = Border { radius: theme::radius(theme::RADIUS_PILL), width: 1.0, color: if on { col.paper_line } else { theme::alpha(col.paper_line, 0.5) } };
+                if on {
+                    st.background = Some(col.paper_raised.into());
+                }
+                st
+            })
+            .into()
+    });
+    widget::Row::with_children(pills).spacing(4).wrap().vertical_spacing(4).into()
+}
+
+/// `ticked`: of a multi-track capture, how many tracks go along.
+fn capture_chip<'a>(c: &CaptureResult, ticked: Option<usize>) -> Element<'a, Message> {
+    let label = match ticked {
+        Some(n) => format!("Capture · {:.1} s · {n} of {} tracks", c.seconds, c.tracks.len()),
+        None => format!("Capture · {}", c.label()),
+    };
     container(
         row![
             icons::icon(icons::HEADPHONES, 11.0, 2.2, theme::c().signal_ink),
-            text(format!("Capture · {}", c.label())).size(11).font(theme::font::PAPER).color(theme::c().paper_ink_3)
+            text(label).size(11).font(theme::font::PAPER).color(theme::c().paper_ink_3)
         ]
         .spacing(6)
         .align_y(Center),
@@ -427,7 +488,7 @@ fn entry(index: usize, e: &Entry) -> Element<'_, Message> {
                 });
             let mut col = column![bubble].spacing(5).align_x(Right);
             if let Some(c) = capture {
-                col = col.push(capture_chip(c));
+                col = col.push(capture_chip(c, None));
             }
             container(col).width(Fill).align_x(Right).into()
         }

@@ -18,18 +18,18 @@ pub enum Message {
     Leave,
 }
 
-pub struct Props<'a> {
+pub struct Props {
     /// The track this instance sits on, as the host names it. `None` = the host didn't say.
-    pub track: Option<&'a str>,
+    pub track: Option<String>,
     /// Room taken by open sheets, so the card centres in what's left (like the empty card).
     pub left: f32,
     pub right: f32,
 }
 
-pub fn view<'a>(p: Props<'a>) -> Element<'a, Message> {
+pub fn view<'a>(p: Props) -> Element<'a, Message> {
     let c = theme::c();
 
-    let title = match p.track {
+    let title = match &p.track {
         Some(name) => format!("Listening to {name}"),
         None => "Passive listener".to_owned(),
     };
@@ -42,7 +42,7 @@ pub fn view<'a>(p: Props<'a>) -> Element<'a, Message> {
     ]
     .spacing(6);
 
-    let why = text("Another ScriptFX can record this channel when you press Listen, to compare its track against this one.")
+    let why = text("Every Listen in another ScriptFX records this channel too; you pick afterwards which tracks the assistant hears.")
         .size(12)
         .color(c.frame_subtle);
 

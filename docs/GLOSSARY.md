@@ -74,7 +74,7 @@ type called `View` rendered by a method called `view()` is permanent noise.
 | **Group page** | one of a block modal's knob groups, when it has more knobs than fit ([`research/block-displays.md`](research/block-displays.md)) — the **only** surviving use of "page" | `shell/block_modal.rs` |
 | **Bind / Source** | what a component reads: `bind` = a Macro/Param object (value, draggable), `source` = a metered block or `Meters.IN/OUT` | `__ref`, `patch::Source` |
 | **Theme** | a patch's design tokens (colours, fonts, images); used by its own surfaces, the library card and the default surface, never by the rest of the shell | `Theme` |
-| **Listen / Capture / Analysis** | the action / recorded audio / analysis result | `listen.rs`, `crates/analysis` |
+| **Listen / Capture / Analysis** | the action / recorded audio / analysis result. A Listen records every running ScriptFX (**multi-track Listen**); the one that started it is the **focus** track, the others **follow** its window | `listen.rs`, `instances.rs`, `crates/analysis` |
 | **Passive mode** | an instance with **no patch loaded** (passthrough, controls disabled, a "passive listener" card instead of a surface) that exists to be a Listen target | `shell/passive.rs` |
 | **Chat** | conversation with the LLM, captures as attachments; one in-memory chat per instance | `shell/chat.rs`, `assistant.rs`, `crates/llm` |
 

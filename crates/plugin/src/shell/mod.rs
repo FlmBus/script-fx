@@ -181,9 +181,6 @@ pub struct Shell {
     /// Passive mode: no patch, controls disabled, the passive card instead of the views.
     /// Mirrors `FxParams::passive` (saved with the project).
     passive: bool,
-    /// The track this instance sits on, as the host names it (`IcedNiceContext::new_track_info`,
-    /// VST3 `IInfoListener` / CLAP track-info). `None` = the host never told us.
-    track: Option<String>,
     /// What the captures folder holds, for the settings sheet. Read when that sheet opens and
     /// after clearing (it walks the folder, so not per frame).
     captures: captures::Usage,
@@ -259,8 +256,7 @@ pub enum Message {
 
 impl Shell {
     fn new(plugin: PersistentState<Plugin>, ctx: IcedNiceContext) -> Self {
-        let track = Some(ctx.track_info().name().trim().to_owned()).filter(|n| !n.is_empty());
-        nice_plug::nice_log!("track: {:?} when the window opened", track);
+        nice_plug::nice_log!("track: {:?} when the window opened", ctx.track_info().name());
         // The compositor exists by now, so this logs the GPU report with the window's first line.
         crate::diag::editor_open(true);
         Self {
@@ -280,9 +276,6 @@ impl Shell {
             now: Instant::now(),
             dragging_macro: None,
             passive: false,
-            // The name the host gave already (a window opened after the first one wouldn't hear it
-            // again: `new_track_info` reports a change only once).
-            track,
             captures: captures::Usage::default(),
             settings: { let s = UserSettings::load(); apply_theme(s.theme); s },
             ai_key: String::new(),
@@ -394,11 +387,10 @@ impl Shell {
                 // "System" follows the OS while open (read off-thread, see theme::system_is_light).
                 apply_theme(self.settings.theme);
                 self.now = now;
-                // The host names the track whenever it changes (and once after opening).
+                // The host names the track whenever it changes (and once after opening); `Shared`
+                // reads it from there (`Shared::track_name`), this only logs it.
                 if let Some(info) = self.ctx.new_track_info() {
-                    let name = info.name().trim();
-                    self.track = (!name.is_empty()).then(|| name.to_owned());
-                    nice_plug::nice_log!("track: {:?} from the host", self.track);
+                    nice_plug::nice_log!("track: {:?} from the host", info.name());
                 }
                 if !self.restored {
                     self.restored = true;
@@ -478,7 +470,7 @@ impl Shell {
                     self.session.values.tap = patch::TapData::default();
                 }
                 let patch_name = self.session.current.as_ref().map(|c| c.folder.clone());
-                if let Some(result) = self.listen.poll(&shared, self.track.as_deref(), patch_name.as_deref()) {
+                if let Some(result) = self.listen.poll(&shared, patch_name.as_deref()) {
                     shared.assistant.lock().unwrap().capture_done(result);
                     self.open_sheet(Some(Sheet::Chat));
                 }
@@ -529,6 +521,7 @@ impl Shell {
                     listen::Status::Armed => 1.0,
                     listen::Status::Analyzing => 2.0,
                     listen::Status::Idle => 0.0,
+                    listen::Status::Following => 3.0,
                 };
                 // The window's size too: while the host resizes it, the layout follows at full rate
                 // (idling, it caught up at 10 fps and seemed to glide to the new size).
@@ -655,6 +648,7 @@ impl Shell {
                 }
                 Some(chat::Event::Undo(i)) => self.undo_change(i, &params, &shared),
                 Some(chat::Event::Detach) => shared.assistant.lock().unwrap().attached = None,
+                Some(chat::Event::ToggleTrack(i)) => shared.assistant.lock().unwrap().toggle_track(i),
                 Some(chat::Event::Listen) => self.listen.start(&shared),
                 Some(chat::Event::StopListen) => self.listen.stop(&shared),
                 Some(chat::Event::CancelListen) => self.listen.cancel(&shared),
@@ -713,6 +707,7 @@ impl Shell {
                     let key = std::mem::take(&mut self.ai_key);
                     shared.assistant.lock().unwrap().save_key(&self.settings.ai, key);
                 }
+                settings::Message::TrackName(name) => shared.track.write().unwrap().name = name,
                 settings::Message::TogglePassive => self.set_passive(!self.passive, ctx, &params, &shared),
                 settings::Message::ClearCaptures => {
                     match captures::clear() {
@@ -1357,7 +1352,7 @@ impl Shell {
             // Passive mode: no patch, no views, no notch — just the card (sheets still open
             // over it, so the user can reach settings and the chat).
             let card = passive::view(passive::Props {
-                track: self.track.as_deref(),
+                track: self.plugin.shared.track_name(),
                 left: self.library_t() * library_width(),
                 right: self.slide_t() * sheet_width(),
             })
@@ -1594,6 +1589,8 @@ impl Shell {
                 frame_rate: self.settings.frame_rate,
                 passive: self.passive,
                 passive_available: true,
+                track_name: self.plugin.shared.track.read().unwrap().name.clone(),
+                host_track_name: self.plugin.shared.track.read().unwrap().host_name.clone(),
                 captures: self.captures,
             })
             .map(Message::Settings),

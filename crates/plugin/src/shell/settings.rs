@@ -23,6 +23,8 @@ pub enum Message {
     SetQuality(Quality),
     SetFrameRate(u32),
     TogglePassive,
+    /// The user's name for this instance's track (empty = the host's).
+    TrackName(String),
     /// Delete every stored capture (audio + analyses).
     ClearCaptures,
     SetProvider(Provider),
@@ -54,6 +56,9 @@ pub struct Props<'a> {
     pub passive: bool,
     /// False while passive mode isn't implemented.
     pub passive_available: bool,
+    /// The user's name for the track, and the host's (the field's placeholder).
+    pub track_name: String,
+    pub host_track_name: String,
     /// What the captures folder holds (read when the sheet opens, not per frame).
     pub captures: captures::Usage,
 }
@@ -78,6 +83,7 @@ pub fn view<'a>(p: Props<'a>) -> Element<'a, Message> {
         ai(&p),
         space::vertical().height(4),
         sheet::section_title("This instance"),
+        setting("Track name", "how Listen and the assistant call this track; empty = the host's name", track_name(&p)),
         setting("Passive listener", passive_hint, passive(&p)),
         space::vertical().height(4),
         sheet::section_title("Listen · on this computer"),
@@ -177,6 +183,33 @@ fn model<'a>(placeholder: &'a str, value: &'a str, c: &Connection) -> Element<'a
         .style(theme::paper_pick_list)
         .menu_style(theme::paper_menu)
         .into()
+}
+
+/// The user's name for the track; the host's shows as the placeholder.
+fn track_name<'a>(p: &Props<'a>) -> Element<'a, Message> {
+    let c = theme::c();
+    let placeholder = if p.host_track_name.is_empty() { "unnamed".to_owned() } else { p.host_track_name.clone() };
+    container(
+        text_input(&placeholder, &p.track_name)
+            .on_input(Message::TrackName)
+            .size(12)
+            .font(theme::font::PAPER)
+            .padding(Padding { top: 6.0, bottom: 6.0, left: 9.0, right: 9.0 })
+            .style(move |_: &Theme, status| text_input::Style {
+                background: c.paper_raised.into(),
+                border: Border {
+                    radius: theme::radius(theme::RADIUS_BUTTON),
+                    width: 1.0,
+                    color: if matches!(status, text_input::Status::Focused { .. }) { c.paper_muted } else { c.paper_line },
+                },
+                icon: c.paper_muted,
+                placeholder: c.paper_muted,
+                value: c.paper_ink,
+                selection: theme::alpha(c.signal, 0.3),
+            }),
+    )
+    .width(150)
+    .into()
 }
 
 fn field<'a>(placeholder: &'a str, value: &'a str, f: Field) -> Element<'a, Message> {

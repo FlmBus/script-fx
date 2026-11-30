@@ -41,3 +41,12 @@ marked `PATCH(scriptfx)`.
   first editor window took it; a window opened later never learned the track's name (Listen's
   captures and passive mode said "track-1"). `track_info()` returns the last one the host gave,
   changed or not; the shell reads it when a window opens.
+
+## 5. The track info without a window (`src/editor.rs`, `IcedEditorState::track_info`)
+
+- The host reports track names and colours to the editor object, which the wrapper creates when
+  the plugin starts, so they arrive with the window closed too. But only `IcedNiceContext` (an
+  open window) could read them. A multi-track Listen names every instance's track, most of which
+  have no window open.
+- `IcedEditorState::track_info()` returns the last one the host gave, without clearing the
+  change flag `new_track_info()` uses.
