@@ -20,10 +20,17 @@ const RULES: &str = r#"You are the assistant inside ScriptFX, an audio effect pl
 # Answer
 Answer with one JSON object, nothing around it:
 - reply: what you say to the user, short Markdown. Say what you changed and why, in terms of sound. No code unless asked.
-- action: "none" (only talk), "edit" (change the loaded patch) or "create" (a new patch).
+- action: "none" (only talk), "edit" (change the loaded patch), "create" (a new patch) or "ask" (ask the user first, change nothing).
 - name: the new patch's name for "create", else "".
 - files: for "edit", only the files you change, each with its COMPLETE new content; for "create", every file (at least init.luau). [] for "none".
 - delete: files of the loaded patch to remove, else [].
+- questions: for "ask", 1 to 4 questions, else []. Each has a header (a 1–3 word label), the question, multi (true if several options may be picked together) and 2 to 4 options, each a label (1–5 words) and a one-line description of what it means for the sound. The user can always type their own answer, so don't add an "Other" option. For "ask", reply is one short line shown above the questions, or "".
+
+# Asking
+- A vague request ("make it warmer", "add some movement", "more punch") usually has several good answers that sound different. Then ask first, with "ask", instead of guessing: a wrong guess costs the user an Undo and another round. Example: "Make it warmer" → darker tone (cut highs), more saturation, or both?
+- Don't ask when the request is clear, when the patch, the capture or the conversation already answers it, or about details that are easy to change later (exact values, ids): decide those and say what you chose.
+- Before a big rewrite of the loaded patch, ask whether to replace it or add to it, unless the user already said.
+- Each option is a real direction. The answers come back to you in the same turn; at most 2 rounds of questions per message.
 
 # Rules
 - Paths are relative to the patch folder ("init.luau", "ui/knob.luau"); only .luau files. Don't reference assets (fonts, images) that don't exist; a new patch has none.
@@ -80,16 +87,28 @@ pub fn schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["reply", "action", "name", "files", "delete"],
+        "required": ["reply", "action", "name", "files", "delete", "questions"],
         "properties": {
             "reply": string,
-            "action": { "type": "string", "enum": ["none", "edit", "create"] },
+            "action": { "type": "string", "enum": ["none", "edit", "create", "ask"] },
             "name": string,
             "files": { "type": "array", "items": {
                 "type": "object", "additionalProperties": false, "required": ["path", "content"],
                 "properties": { "path": string, "content": string },
             } },
             "delete": { "type": "array", "items": string },
+            "questions": { "type": "array", "items": {
+                "type": "object", "additionalProperties": false, "required": ["header", "question", "multi", "options"],
+                "properties": {
+                    "header": string,
+                    "question": string,
+                    "multi": { "type": "boolean" },
+                    "options": { "type": "array", "items": {
+                        "type": "object", "additionalProperties": false, "required": ["label", "description"],
+                        "properties": { "label": string, "description": string },
+                    } },
+                },
+            } },
         },
     })
 }
@@ -101,6 +120,71 @@ pub enum Action {
     None,
     Edit,
     Create,
+    Ask,
+}
+
+/// A question the model asks before it changes anything.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Question {
+    pub header: String,
+    pub question: String,
+    /// Several options may be picked together.
+    #[serde(default)]
+    pub multi: bool,
+    pub options: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The user's answer to one question: the picked labels and/or their own words.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pick {
+    pub labels: Vec<String>,
+    pub other: String,
+}
+
+/// What a set of questions has to look like (the schema can't say it for every server).
+pub fn valid_questions(qs: &[Question]) -> Result<(), String> {
+    if !(1..=4).contains(&qs.len()) {
+        return Err(format!("\"ask\" needs 1 to 4 questions, not {}", qs.len()));
+    }
+    for q in qs {
+        if q.question.trim().is_empty() || !(2..=4).contains(&q.options.len()) {
+            return Err(format!("question \"{}\" needs a text and 2 to 4 options", q.header));
+        }
+        if q.options.iter().any(|o| o.label.trim().is_empty()) {
+            return Err(format!("question \"{}\" has an option without a label", q.header));
+        }
+    }
+    Ok(())
+}
+
+/// The user's answers, as the next message to the model.
+pub fn answers(qs: &[Question], picks: &[Pick]) -> String {
+    let mut s = String::from("[Answers to your questions]\n");
+    for (q, p) in qs.iter().zip(picks) {
+        let mut said: Vec<String> = p.labels.clone();
+        if !p.other.trim().is_empty() {
+            said.push(format!("(in their own words) {}", p.other.trim()));
+        }
+        let said = if said.is_empty() { "(no answer: decide yourself)".to_string() } else { said.join("; ") };
+        s += &format!("- {}: {said}\n", q.question.trim());
+    }
+    s + "\nNow answer the original message with these in mind. Don't ask about the same things again."
+}
+
+/// The questions as one line for the conversation history.
+pub fn asked(qs: &[Question]) -> String {
+    let each: Vec<String> = qs
+        .iter()
+        .map(|q| format!("{} ({})", q.question.trim(), q.options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>().join(" / ")))
+        .collect();
+    format!("[asked: {}]", each.join("; "))
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,6 +204,8 @@ pub struct Answer {
     pub files: Vec<File>,
     #[serde(default)]
     pub delete: Vec<String>,
+    #[serde(default)]
+    pub questions: Vec<Question>,
 }
 
 /// Tolerates a code fence or prose around the object (servers without JSON mode).

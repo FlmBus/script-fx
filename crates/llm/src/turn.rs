@@ -1,12 +1,15 @@
-//! One chat turn: ask, stage, check, feed errors back (at most [`REPAIRS`] times).
+//! One chat turn: ask, stage, check, feed errors back (at most [`REPAIRS`] times). The model may
+//! first ask the user questions (at most [`ASKS`] rounds); their answers continue the same turn.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::{Backend, Cancel, Error, Message, Proposal, Request, Role, check, failed, prompt, workspace};
-use prompt::Action;
+use prompt::{Action, Pick, Question};
 
 const REPAIRS: usize = 2;
+/// Rounds of questions per message.
+const ASKS: usize = 2;
 /// Earlier messages that go along.
 const HISTORY: usize = 20;
 
@@ -33,41 +36,79 @@ pub struct Outcome {
     pub proposal: Option<Proposal>,
 }
 
-pub fn run(turn: &Turn, backend: &dyn Backend, cancel: &Cancel, progress: &dyn Fn(Progress)) -> Result<Outcome, Error> {
+/// The model's questions: the reply line above them and the questions.
+pub struct Asking<'a> {
+    pub reply: &'a str,
+    pub questions: &'a [Question],
+}
+
+enum Step {
+    Done(Outcome),
+    Ask(String, Vec<Question>),
+    Problems(Vec<String>),
+}
+
+/// `ask` shows the questions and blocks until the user answers (one [`Pick`] per question) or
+/// the turn is cancelled.
+pub fn run(
+    turn: &Turn,
+    backend: &dyn Backend,
+    cancel: &Cancel,
+    progress: &dyn Fn(Progress),
+    ask: &dyn Fn(Asking) -> Result<Vec<Pick>, Error>,
+) -> Result<Outcome, Error> {
     let sources = turn.current.as_ref().map(|(folder, _)| workspace::read_luau(&turn.root.join(folder)));
     let current = turn.current.as_ref().zip(sources.as_ref()).map(|((f, v), s)| (f.as_str(), s, v.as_str()));
     let mut messages: Vec<Message> = turn.history[turn.history.len().saturating_sub(HISTORY)..].to_vec();
     messages.push(Message { role: Role::User, text: prompt::user(&turn.text, current, turn.capture.as_deref()) });
     let mut req = Request { system: prompt::system(), messages, schema: prompt::schema() };
 
-    for attempt in 0..=REPAIRS {
-        progress(if attempt == 0 { Progress::Thinking } else { Progress::Repairing(attempt) });
+    let (mut repairs, mut asks) = (0, 0);
+    loop {
+        progress(if repairs == 0 { Progress::Thinking } else { Progress::Repairing(repairs) });
         let text = backend.complete(&req, cancel)?;
-        progress(Progress::Checking);
-        let last = attempt == REPAIRS;
-        let problems = match evaluate(turn, &text, cancel, last) {
-            Ok(outcome) => {
-                return if cancel.is_cancelled() { Err(Error::Cancelled) } else { Ok(outcome) };
-            }
-            Err(p) => p,
-        };
+        let last = repairs == REPAIRS;
+        let step = evaluate(turn, &text, cancel, last, &|| progress(Progress::Checking));
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        let problems = match step {
+            Step::Done(outcome) => return Ok(outcome),
+            Step::Ask(_, _) if asks == ASKS => vec![format!("you already asked {ASKS} times for this message: decide yourself, don't ask again")],
+            Step::Ask(reply, questions) => {
+                asks += 1;
+                let picks = ask(Asking { reply: &reply, questions: &questions })?;
+                req.messages.push(Message { role: Role::Assistant, text });
+                req.messages.push(Message { role: Role::User, text: prompt::answers(&questions, &picks) });
+                continue;
+            }
+            Step::Problems(p) => p,
+        };
         if last {
             return Err(failed(format!("The model's patch still has errors after {REPAIRS} repairs, so nothing changed:\n\n{}", problems.join("\n"))));
         }
+        repairs += 1;
         req.messages.push(Message { role: Role::Assistant, text });
         req.messages.push(Message { role: Role::User, text: prompt::repair(&problems) });
     }
-    unreachable!()
 }
 
 /// `last`: no repair left, so accept a patch that runs but has type errors.
-fn evaluate(turn: &Turn, text: &str, cancel: &Cancel, last: bool) -> Result<Outcome, Vec<String>> {
+fn evaluate(turn: &Turn, text: &str, cancel: &Cancel, last: bool, checking: &dyn Fn()) -> Step {
+    match changes(turn, text, cancel, last, checking) {
+        Ok(step) => step,
+        Err(p) => Step::Problems(p),
+    }
+}
+
+fn changes(turn: &Turn, text: &str, cancel: &Cancel, last: bool, checking: &dyn Fn()) -> Result<Step, Vec<String>> {
     let a = prompt::parse(text).map_err(|e| vec![e])?;
     let (folder, is_new) = match a.action {
-        Action::None => return Ok(Outcome { reply: a.reply, proposal: None }),
+        Action::None => return Ok(Step::Done(Outcome { reply: a.reply, proposal: None })),
+        Action::Ask => {
+            prompt::valid_questions(&a.questions).map_err(|e| vec![e])?;
+            return Ok(Step::Ask(a.reply, a.questions));
+        }
         Action::Create => (workspace::new_folder(&turn.root, &a.name), true),
         Action::Edit => match &turn.current {
             Some((f, _)) => (f.clone(), false),
@@ -80,10 +121,11 @@ fn evaluate(turn: &Turn, text: &str, cancel: &Cancel, last: bool) -> Result<Outc
         return Err(vec!["the action changes the patch, but there are no files".into()]);
     }
     workspace::valid_files(&files).map_err(|e| vec![e])?;
+    checking();
     let staged = workspace::Staged::new(&turn.root, &folder, is_new, &files).map_err(|e| vec![format!("writing the files failed: {}", e.kind())])?;
     let mut found = check::check(&staged.dir, cancel);
     if found.errors.is_empty() && (last || found.types.is_empty()) {
-        return Ok(Outcome { reply: a.reply, proposal: Some(Proposal { folder, is_new, files }) });
+        return Ok(Step::Done(Outcome { reply: a.reply, proposal: Some(Proposal { folder, is_new, files }) }));
     }
     found.errors.append(&mut found.types);
     Err(found.errors)
@@ -118,8 +160,18 @@ mod tests {
 
     fn go(answers: Vec<String>) -> (Result<Outcome, Error>, Vec<String>) {
         let f = Fake(Mutex::new(answers), Mutex::default());
-        let r = run(&turn(), &f, &Cancel::default(), &|_| {});
+        let r = run(&turn(), &f, &Cancel::default(), &|_| {}, &|_| panic!("asked"));
         (r, f.1.into_inner().unwrap())
+    }
+
+    fn question(options: &[&str]) -> serde_json::Value {
+        let options: Vec<_> = options.iter().map(|l| serde_json::json!({ "label": l, "description": "" })).collect();
+        serde_json::json!({ "header": "Tone", "question": "Darker or more saturated?", "multi": false, "options": options })
+    }
+
+    fn ask(questions: Vec<serde_json::Value>) -> String {
+        serde_json::json!({ "reply": "One thing first.", "action": "ask", "name": "", "files": [], "delete": [], "questions": questions })
+            .to_string()
     }
 
     const GOOD: &str = r#"return Patch.new("T", { chain = Chain.new({ Blocks.Gain.new("g", { db = -3 }) }) })"#;
@@ -145,5 +197,42 @@ mod tests {
     fn edit_needs_a_patch() {
         let (r, asked) = go(vec![answer(GOOD).replace("create", "edit"), answer(GOOD)]);
         assert!(r.is_ok() && asked[1].contains("no patch is loaded"));
+    }
+
+    #[test]
+    fn asks_and_continues_the_same_turn() {
+        let f = Fake(Mutex::new(vec![ask(vec![question(&["Darker", "Saturated"])]), answer(GOOD)]), Mutex::default());
+        let seen = Mutex::new(Vec::new());
+        let r = run(&turn(), &f, &Cancel::default(), &|_| {}, &|a| {
+            seen.lock().unwrap().push((a.reply.to_string(), a.questions[0].options.len()));
+            Ok(vec![Pick { labels: vec!["Darker".into()], other: "a bit".into() }])
+        });
+        assert!(r.unwrap().proposal.is_some());
+        assert_eq!(seen.into_inner().unwrap(), [("One thing first.".to_string(), 2)]);
+        let asked = f.1.into_inner().unwrap();
+        assert!(asked[1].contains("Darker") && asked[1].contains("a bit"), "{}", asked[1]);
+    }
+
+    #[test]
+    fn caps_rounds_and_checks_questions() {
+        let q = || ask(vec![question(&["A", "B"])]);
+        let f = Fake(Mutex::new(vec![q(), q(), q(), answer(GOOD)]), Mutex::default());
+        let n = Mutex::new(0);
+        let r = run(&turn(), &f, &Cancel::default(), &|_| {}, &|_| {
+            *n.lock().unwrap() += 1;
+            Ok(vec![Pick::default()])
+        });
+        assert!(r.is_ok() && *n.lock().unwrap() == ASKS);
+        assert!(f.1.into_inner().unwrap()[3].contains("don't ask again"));
+        // One option only: sent back as a problem, never shown.
+        let (r, asked) = go(vec![ask(vec![question(&["A"])]), answer(GOOD)]);
+        assert!(r.is_ok() && asked[1].contains("2 to 4 options"));
+    }
+
+    #[test]
+    fn cancel_while_asking() {
+        let f = Fake(Mutex::new(vec![ask(vec![question(&["A", "B"])])]), Mutex::default());
+        let r = run(&turn(), &f, &Cancel::default(), &|_| {}, &|_| Err(Error::Cancelled));
+        assert_eq!(r.unwrap_err(), Error::Cancelled);
     }
 }

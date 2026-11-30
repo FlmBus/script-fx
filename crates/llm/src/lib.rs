@@ -6,7 +6,7 @@
 //! - `prompt`     what the model is told, and the shape of its answer
 //! - `workspace`  patch files: reading, staging, committing with a backup, undo
 //! - `check`      is a staged patch good? (loader, surface render, DSP, luau-lsp)
-//! - `turn`       ask → stage → check → feed errors back
+//! - `turn`       ask → (questions for the user) → stage → check → feed errors back
 //!
 //! Everything blocks: run a turn on a worker thread. Nothing here writes to the patches folder
 //! except [`Proposal::commit`] and [`Applied::undo`].
@@ -25,7 +25,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use check::check;
 pub use claude::{ClaudeCli, find_claude};
 pub use http::OpenAiCompat;
-pub use turn::{Outcome, Progress, Turn, run};
+pub use prompt::{Choice, Pick, Question, answers, asked};
+pub use turn::{Asking, Outcome, Progress, Turn, run};
 pub use workspace::{Applied, Proposal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

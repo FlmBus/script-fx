@@ -8,8 +8,9 @@ use std::sync::Arc;
 use nice_plug_iced::iced::{
     Border, Center, Element, Fill, Padding, Right, Theme,
     keyboard::{Key, key::Named},
-    widget::{self, button, column, container, markdown, row, scrollable, space, text, text_editor, text_editor::Binding},
+    widget::{self, button, column, container, markdown, row, scrollable, space, text, text_editor, text_editor::Binding, text_input},
 };
+use llm::{Pick, Question};
 
 use super::{icons, sheet, theme};
 use crate::assistant::{Assistant, Item};
@@ -33,8 +34,27 @@ enum Entry {
     User { text: String, capture: Option<Arc<CaptureResult>> },
     Reply(markdown::Content),
     Change { label: String, undone: bool },
+    Ask(AskCard),
     Error(String),
     NewChat,
+}
+
+/// The model's questions as a card: clickable options and an "Other" field per question.
+struct AskCard {
+    reply: String,
+    questions: Vec<Question>,
+    /// The user's picks so far (the final ones once answered).
+    picks: Vec<Pick>,
+    /// The turn waits on this card.
+    open: bool,
+    answered: bool,
+}
+
+impl AskCard {
+    /// Every question has an answer.
+    fn ready(&self) -> bool {
+        self.picks.iter().all(|p| !p.labels.is_empty() || !p.other.trim().is_empty())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +72,12 @@ pub enum Message {
     CycleLength,
     Detach,
     Scrolled(scrollable::Viewport),
+    /// Card at this log index, question, option.
+    Pick(usize, usize, usize),
+    Other(usize, usize, String),
+    Answer(usize),
+    /// Answer with nothing: the model decides.
+    Skip(usize),
 }
 
 /// What the shell has to act on.
@@ -65,6 +91,7 @@ pub enum Event {
     StopListen,
     CancelListen,
     CycleLength,
+    Answer(usize, Vec<Pick>),
 }
 
 impl Chat {
@@ -86,13 +113,29 @@ impl Chat {
                     label: format!("{} {}", if c.applied.is_new { "Created" } else { "Changed" }, c.applied.folder),
                     undone: c.undone,
                 },
+                Item::Ask(q) => Entry::Ask(AskCard {
+                    reply: q.reply.clone(),
+                    questions: q.questions.clone(),
+                    picks: vec![Pick::default(); q.questions.len()],
+                    open: false,
+                    answered: false,
+                }),
                 Item::Error(text) => Entry::Error(text.clone()),
                 Item::NewChat => Entry::NewChat,
             });
         }
-        for (e, item) in self.log.iter_mut().zip(&a.log) {
-            if let (Entry::Change { undone, .. }, Item::Change(c)) = (e, item) {
-                *undone = c.undone;
+        let open = a.open_question();
+        for (i, (e, item)) in self.log.iter_mut().zip(&a.log).enumerate() {
+            match (e, item) {
+                (Entry::Change { undone, .. }, Item::Change(c)) => *undone = c.undone,
+                (Entry::Ask(card), Item::Ask(q)) => {
+                    card.open = open == Some(i);
+                    if let (false, Some(picks)) = (card.answered, &q.picks) {
+                        card.picks = picks.clone();
+                        card.answered = true;
+                    }
+                }
+                _ => {}
             }
         }
         self.attached = a.attached.clone();
@@ -144,6 +187,48 @@ impl Chat {
                 self.at_end = y.is_nan() || y > 0.98;
             }
             Message::Link => {}
+            Message::Pick(i, q, o) => {
+                if let Some(Entry::Ask(card)) = self.log.get_mut(i).filter(|e| matches!(e, Entry::Ask(c) if c.open)) {
+                    let (question, pick) = (card.questions.get(q)?, card.picks.get_mut(q)?);
+                    let label = question.options.get(o).map(|c| c.label.clone())?;
+                    let had = pick.labels.contains(&label);
+                    if question.multi {
+                        pick.labels.retain(|l| *l != label);
+                        if !had {
+                            pick.labels.push(label);
+                        }
+                    } else {
+                        pick.labels = if had { vec![] } else { vec![label] };
+                        pick.other.clear();
+                    }
+                }
+            }
+            Message::Other(i, q, text) => {
+                if let Some(Entry::Ask(card)) = self.log.get_mut(i) {
+                    let multi = card.questions.get(q).is_some_and(|q| q.multi);
+                    if let Some(pick) = card.picks.get_mut(q) {
+                        if !multi {
+                            pick.labels.clear();
+                        }
+                        pick.other = text;
+                    }
+                }
+            }
+            Message::Answer(i) => {
+                if let Some(Entry::Ask(card)) = self.log.get(i)
+                    && card.open
+                    && card.ready()
+                {
+                    return Some(Event::Answer(i, card.picks.clone()));
+                }
+            }
+            Message::Skip(i) => {
+                if let Some(Entry::Ask(card)) = self.log.get(i)
+                    && card.open
+                {
+                    return Some(Event::Answer(i, vec![Pick::default(); card.questions.len()]));
+                }
+            }
         }
         None
     }
@@ -313,6 +398,7 @@ fn entry(index: usize, e: &Entry) -> Element<'_, Message> {
         .push(if *undone { None } else { Some(sheet::small(sheet::label("Undo"), Some(Message::Undo(index)))) })
         .align_y(Center)
         .into(),
+        Entry::Ask(card) => ask_card(index, card),
         Entry::NewChat => row![
             container(sheet::divider()).width(Fill),
             text("New chat").size(11).font(theme::font::PAPER_SEMIBOLD).color(theme::c().paper_muted),
@@ -323,4 +409,120 @@ fn entry(index: usize, e: &Entry) -> Element<'_, Message> {
         .into(),
         Entry::Error(body) => text(body.as_str()).size(12).font(theme::font::PAPER).color(theme::c().led_clip).line_height(1.45).into(),
     }
+}
+
+fn ask_card(index: usize, card: &AskCard) -> Element<'_, Message> {
+    let c = theme::c();
+    let mut col = column![].spacing(10);
+    if !card.reply.trim().is_empty() {
+        col = col.push(text(card.reply.as_str()).size(12.5).font(theme::font::PAPER).color(c.paper_ink_2).line_height(1.45));
+    }
+    if !card.open {
+        // Answered (or the turn ended): what was asked and what came back, small.
+        let lines = card.questions.iter().zip(&card.picks).map(|(q, p)| {
+            let mut said = p.labels.join(", ");
+            if !p.other.trim().is_empty() {
+                said = if said.is_empty() { p.other.trim().to_string() } else { format!("{said}, {}", p.other.trim()) };
+            }
+            let said = match (card.answered, said.is_empty()) {
+                (false, _) => "not answered".to_string(),
+                (true, true) => "skipped".to_string(),
+                (true, false) => said,
+            };
+            row![
+                text(format!("{}:", q.header)).size(11.5).font(theme::font::PAPER_SEMIBOLD).color(c.paper_muted),
+                text(said).size(11.5).font(theme::font::PAPER).color(c.paper_ink_3),
+            ]
+            .spacing(5)
+            .into()
+        });
+        return col.push(column(lines).spacing(3)).into();
+    }
+    let mut body = column![].spacing(14);
+    for (qi, (q, pick)) in card.questions.iter().zip(&card.picks).enumerate() {
+        let mut block = column![
+            text(q.header.to_uppercase()).size(10).font(theme::font::PAPER_SEMIBOLD).color(c.paper_muted),
+            text(q.question.as_str()).size(12.5).font(theme::font::PAPER_SEMIBOLD).color(c.paper_ink).line_height(1.4),
+        ]
+        .spacing(3);
+        let mut options = column![].spacing(5);
+        for (oi, o) in q.options.iter().enumerate() {
+            options = options.push(option(o, pick.labels.contains(&o.label), q.multi, Message::Pick(index, qi, oi)));
+        }
+        options = options.push(other(&pick.other, index, qi));
+        block = block.push(container(options).padding(Padding { top: 5.0, ..Padding::ZERO }));
+        body = body.push(block);
+    }
+    body = body.push(
+        row![
+            space::horizontal(),
+            sheet::small(sheet::label("Skip"), Some(Message::Skip(index))),
+            button(container(text("Answer").size(12).font(theme::font::PAPER_SEMIBOLD)).center_y(Fill))
+                .on_press_maybe(card.ready().then_some(Message::Answer(index)))
+                .height(26)
+                .padding(Padding { left: 14.0, right: 14.0, ..Padding::ZERO })
+                .style(theme::signal),
+        ]
+        .spacing(6)
+        .align_y(Center),
+    );
+    col.push(container(body).padding(12).width(Fill).style(theme::paper_raised)).into()
+}
+
+/// One option: a radio dot or a check box, the label and what it means.
+fn option<'a>(o: &'a llm::Choice, on: bool, multi: bool, msg: Message) -> Element<'a, Message> {
+    let c = theme::c();
+    let mark = container(space::horizontal().width(0))
+        .width(12)
+        .height(12)
+        .style(move |_: &Theme| container::Style {
+            background: on.then(|| c.signal_ink.into()),
+            border: Border {
+                radius: theme::radius(if multi { 3.0 } else { 6.0 }),
+                width: if on { 0.0 } else { 1.5 },
+                color: c.paper_muted,
+            },
+            ..Default::default()
+        });
+    let mut words = column![text(o.label.as_str()).size(12).font(theme::font::PAPER_SEMIBOLD).color(c.paper_ink)].spacing(1);
+    if !o.description.trim().is_empty() {
+        words = words.push(text(o.description.as_str()).size(11).font(theme::font::PAPER).color(c.paper_muted).line_height(1.35));
+    }
+    button(row![container(mark).padding(Padding { top: 2.0, ..Padding::ZERO }), words].spacing(9))
+        .on_press(msg)
+        .width(Fill)
+        .padding(Padding { top: 7.0, bottom: 7.0, left: 10.0, right: 10.0 })
+        .style(move |t: &Theme, status| {
+            let mut s = theme::paper_small(t, status);
+            if on {
+                s.border.color = c.signal_ink;
+                s.background = Some(theme::alpha(c.signal, 0.08).into());
+            }
+            s
+        })
+        .into()
+}
+
+/// The user's own answer.
+fn other<'a>(value: &'a str, index: usize, q: usize) -> Element<'a, Message> {
+    let c = theme::c();
+    text_input("Other…", value)
+        .on_input(move |s| Message::Other(index, q, s))
+        .on_submit(Message::Answer(index))
+        .size(12)
+        .font(theme::font::PAPER)
+        .padding(Padding { top: 6.0, bottom: 6.0, left: 10.0, right: 10.0 })
+        .style(move |_: &Theme, status| text_input::Style {
+            background: c.paper_raised.into(),
+            border: Border {
+                radius: theme::radius(theme::RADIUS_BUTTON),
+                width: 1.0,
+                color: if matches!(status, text_input::Status::Focused { .. }) || !value.trim().is_empty() { c.paper_muted } else { c.paper_line },
+            },
+            icon: c.paper_muted,
+            placeholder: c.paper_muted,
+            value: c.paper_ink,
+            selection: theme::alpha(c.signal, 0.3),
+        })
+        .into()
 }
