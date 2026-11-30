@@ -85,6 +85,10 @@ pub struct ParamSpec {
     /// A time or rate knob a `synced` switch re-reads as note lengths ([`Timed`]).
     #[serde(default)]
     pub timed: Option<Timed>,
+    /// What the knob's lowest value means, shown instead of the number (Noise's level: "Off",
+    /// it is silent there, not just quiet). Typing it sets the knob there.
+    #[serde(default)]
+    pub min_label: Option<String>,
 }
 
 /// A knob that can follow the host tempo: while its block's `synced` switch (param id) is on,
@@ -216,6 +220,11 @@ impl ParamSpec {
         if let Some(k) = self.option(plain) {
             return self.options[k].clone();
         }
+        if let Some(label) = &self.min_label
+            && plain <= self.min
+        {
+            return label.clone();
+        }
         let sep = if self.unit.starts_with(|c: char| c.is_alphabetic()) { " " } else { "" };
         format!("{:.*}{sep}{}", self.decimals, plain, self.unit)
     }
@@ -228,6 +237,9 @@ impl ParamSpec {
         let t = text.trim();
         if let Some(k) = self.options.iter().position(|o| o.eq_ignore_ascii_case(t)) {
             return Some(k as f32);
+        }
+        if self.min_label.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(t)) {
+            return Some(self.min);
         }
         if self.control() == Control::Toggle {
             match t.to_ascii_lowercase().as_str() {
@@ -1300,6 +1312,16 @@ mod tests {
         // A macro without options still has to drive something.
         let e = load("return Patch.new('T', { macros = { Macro.new('m', 'M') } })");
         assert!(e.err().unwrap().to_string().contains("drives nothing"));
+    }
+
+    #[test]
+    fn a_knob_can_name_its_lowest_value() {
+        let p = load("local n = Blocks.Noise.new('n', {}) return Patch.new('T', { chain = Chain.new { n }, macros = { Macro.new('hiss', 'Hiss'):drives(n.params.level, { from = -90, to = -48 }) } })").unwrap();
+        let level = &p.params[p.param_index("n.level").unwrap()];
+        assert_eq!(level.display_plain(-90.0), "Off");
+        assert_eq!(level.display_plain(-60.0), "-60.0 dB");
+        assert_eq!(level.parse_plain("off"), Some(-90.0));
+        assert_eq!(p.macro_text(0, 0.0), "Off");
     }
 
     #[test]

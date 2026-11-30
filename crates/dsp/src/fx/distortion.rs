@@ -35,7 +35,7 @@ pub(super) fn build(kind: &BlockKind, a: &Args) -> Box<dyn Fx> {
             held: [0.0; 2],
         }),
         BlockKind::RingMod { freq, mix } => Box::new(RingMod { freq: a.p(freq), mix: a.p(mix), lfo: Lfo::default() }),
-        BlockKind::Tape { drive, wow, flutter, mix } => Box::new(Tape::new(a, drive, wow, flutter, mix)),
+        BlockKind::Tape { drive, wow, flutter, mix, speed } => Box::new(Tape::new(a, drive, wow, flutter, mix, speed)),
         _ => unreachable!(),
     }
 }
@@ -198,6 +198,10 @@ impl Fx for RingMod {
     }
 }
 
+/// Per tape speed (7.5, 15, 30 ips): the head bump (Hz, dB) and where the highs roll off (Hz). A
+/// slower tape moves both down: a lower, bigger bump and an earlier, darker top.
+pub const TAPE_SPEEDS: [(f32, f32, f32); 3] = [(40.0, 3.0, 10_000.0), (60.0, 2.5, 15_000.0), (90.0, 2.0, 20_000.0)];
+
 /// Fixed delay around which wow and flutter swing, ms. Dry and wet both pass it,
 /// so it's reported as latency.
 const TAPE_BASE_MS: f32 = 4.0;
@@ -207,6 +211,11 @@ struct Tape {
     wow: P,
     flutter: P,
     mix: P,
+    speed: P,
+    /// The speed the bump and roll-off are set for (index into [`TAPE_SPEEDS`]).
+    at_speed: usize,
+    /// One-pole coefficient of the HF roll-off.
+    hf: f32,
     lines: [Line; 2],
     base: usize,
     wow_lfo: Lfo,
@@ -219,20 +228,21 @@ struct Tape {
 }
 
 impl Tape {
-    fn new(a: &Args, drive: &ParamRef, wow: &ParamRef, flutter: &ParamRef, mix: &ParamRef) -> Self {
+    fn new(a: &Args, drive: &ParamRef, wow: &ParamRef, flutter: &ParamRef, mix: &ParamRef, speed: &ParamRef) -> Self {
         let base = a.samples(TAPE_BASE_MS);
-        let mut bump = Biquad::default();
-        bump.set(EqShape::Peak, 90.0, 1.0, 2.0, a.sr);
         Tape {
             drive: a.p(drive),
             wow: a.p(wow),
             flutter: a.p(flutter),
             mix: a.p(mix),
+            speed: a.p(speed),
+            at_speed: usize::MAX,
+            hf: 0.0,
             lines: [Line::new(2 * base + 2), Line::new(2 * base + 2)],
             base,
             wow_lfo: Lfo::default(),
             flutter_lfo: Lfo { phase: 0.3 },
-            bump,
+            bump: Biquad::default(),
             lp: [0.0; 2],
             depth: [Smooth::new(0.0, 50.0, a.sr), Smooth::new(0.0, 50.0, a.sr)],
             sr: a.sr,
@@ -253,7 +263,15 @@ impl Fx for Tape {
         let wow = pct(self.wow.update(ctx)) * 0.003 * ctx.sr;
         let flutter = pct(self.flutter.update(ctx)) * 0.000_15 * ctx.sr;
         let wet = pct(self.mix.update(ctx));
-        let hf = 1.0 - (-std::f32::consts::TAU * 14_000.0f32.min(0.45 * self.sr) / self.sr).exp();
+        // A speed change jumps (a choice): retune the bump and the roll-off, keep their state.
+        let speed = (self.speed.update(ctx).round().max(0.0) as usize).min(TAPE_SPEEDS.len() - 1);
+        if speed != self.at_speed {
+            let (bump_hz, bump_db, top) = TAPE_SPEEDS[speed];
+            self.bump.set(EqShape::Peak, bump_hz, 1.0, bump_db, self.sr);
+            self.hf = 1.0 - (-std::f32::consts::TAU * top.min(0.45 * self.sr) / self.sr).exp();
+            self.at_speed = speed;
+        }
+        let hf = self.hf;
         // Asymmetric curve (even harmonics): tanh(x + a) - tanh(a).
         const ASYM: f32 = 0.15;
         let offset = ASYM.tanh();

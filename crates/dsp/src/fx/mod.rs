@@ -13,7 +13,7 @@ mod modulation;
 mod pitch;
 mod rhythm;
 mod space;
-mod utility;
+pub(crate) mod utility;
 
 use patch::ParamSpec;
 use patch::chain::{BlockKind, ParamRef};
@@ -86,7 +86,7 @@ pub(crate) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Option<Box
         K::Delay { .. } | K::Reverb(_) | K::Shimmer(_) => space::build(kind, a, meter),
         K::PitchShift { .. } | K::Granular { .. } => pitch::build(kind, a),
         K::Stutter { .. } => rhythm::build(kind, a),
-        K::DelayLine { .. } => utility::build(kind, a),
+        K::DelayLine { .. } | K::Noise { .. } => utility::build(kind, a),
         K::Limiter { .. }
         | K::Gate { .. }
         | K::DeEsser { .. }

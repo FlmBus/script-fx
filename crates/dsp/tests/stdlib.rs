@@ -270,9 +270,49 @@ fn throw_delay_time_steps_through_note_lengths() {
 
 // ---------------------------------------------------------------- all of them
 
+// ---------------------------------------------------------------- Tape Machine
+
+/// Tape Machine with everything but `set` clean: no drive, wobble, hiss or age.
+fn tape_clean<'a>(set: &[(&'a str, f32)]) -> Vec<(&'a str, f32)> {
+    let mut all = vec![("drive", 0.0), ("wow_flutter", 0.0), ("hiss", 0.0), ("age", 0.0)];
+    all.extend_from_slice(set);
+    all
+}
+
+#[test]
+fn tape_machine_head_bump_follows_the_speed() {
+    let p = load("tape-machine");
+    for (k, speed) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+        let (bump_hz, bump_db, _) = dsp::TAPE_SPEEDS[k];
+        let at = |hz: f32| tone_db(tail(&run(&p, &tape_clean(&[("speed", speed)]), &sine(hz, -40.0, 1.0))), hz);
+        let bump = at(bump_hz) - at(1000.0);
+        assert!((bump - bump_db).abs() < 1.0, "speed {speed}: {bump:.2} dB at {bump_hz} Hz, want {bump_db}");
+    }
+}
+
+#[test]
+fn tape_machine_hiss_at_zero_is_silent_and_up_is_heard() {
+    let p = load("tape-machine");
+    let silence = vec![[0.0f32; 2]; (SR * 0.5) as usize];
+    let y = run(&p, &[("hiss", 0.0)], &silence);
+    assert!(y.iter().all(|f| f[0] == 0.0 && f[1] == 0.0), "hiss at 0 must be silent");
+    let y = run(&p, &[("hiss", 1.0)], &silence);
+    let level = rms_db(tail(&y));
+    assert!(level > -70.0 && level < -45.0, "hiss up on silence: {level:.1} dB");
+}
+
+#[test]
+fn tape_machine_drive_adds_colour_not_level() {
+    let p = load("tape-machine");
+    let x = noise(-18.0, 1.0);
+    let level = |drive: f32| rms_db(tail(&run(&p, &tape_clean(&[("drive", drive)]), &x)));
+    let change = level(1.0) - level(0.0);
+    assert!(change.abs() < 2.5, "Drive 0 → 1 changes the level by {change:.1} dB");
+}
+
 #[test]
 fn every_factory_snapshot_loads_and_differs_from_init() {
-    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay"] {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine"] {
         let p = load(name);
         assert!(p.snapshots.len() >= 3, "{name}: {} snapshots", p.snapshots.len());
         let x = noise(-14.0, 0.5);
@@ -300,7 +340,7 @@ fn every_factory_snapshot_loads_and_differs_from_init() {
 
 #[test]
 fn every_factory_patch_is_quiet_on_silence_and_finite_on_noise() {
-    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "visualizer"] {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "visualizer"] {
         let p = load(name);
         let y = run(&p, &[], &vec![[0.0; 2]; 4800]);
         assert!(y.iter().all(|f| f[0].abs() < 1e-6 && f[1].abs() < 1e-6), "{name}: noise out of silence");

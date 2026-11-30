@@ -799,3 +799,71 @@ fn the_open_blocks_tap_records_its_input_and_output() {
     let most = out.buckets.iter().fold(0.0f32, |m, b| m.max(b.extra));
     assert!(most > 0.1, "{most}");
 }
+
+#[test]
+fn tape_speed_moves_the_head_bump_and_the_top() {
+    // Quiet, so the saturation stays linear: the response relative to 1 kHz is the bump and the
+    // roll-off alone.
+    for (k, speed) in ["7.5 ips", "15 ips", "30 ips"].iter().enumerate() {
+        let (bump_hz, bump_db, top) = dsp::TAPE_SPEEDS[k];
+        let block = format!("Blocks.Tape.new('t', {{ drive = 0, speed = '{speed}' }})");
+        let at = |hz: f32| tone_db(&through(&block, sine(hz, -40.0, 0.5)), hz, 0);
+        let mid = at(1000.0);
+        let bump = at(bump_hz) - mid;
+        assert!((bump - bump_db).abs() < 1.0, "{speed}: bump {bump:.2} dB at {bump_hz} Hz, want {bump_db}");
+        // The bump is the peak of the lows: an octave either side is lower.
+        assert!(at(bump_hz * 2.0) - mid < bump && at(bump_hz / 2.0) - mid < bump, "{speed}: no peak at {bump_hz} Hz");
+        // A one-pole roll-off: −3 dB at its corner.
+        let rolled = at(top.min(20_000.0)) - mid;
+        assert!((-4.5..=-1.5).contains(&rolled), "{speed}: {rolled:.2} dB at {top} Hz");
+    }
+    // Slower tape is darker.
+    let hi = |speed: &str| tone_db(&through(&format!("Blocks.Tape.new('t', {{ drive = 0, speed = '{speed}' }})"), sine(8000.0, -40.0, 0.5)), 8000.0, 0);
+    assert!(hi("7.5 ips") < hi("15 ips") - 1.0 && hi("15 ips") < hi("30 ips"));
+}
+
+#[test]
+fn noise_is_at_its_level_and_off_is_silent() {
+    let quiet = vec![[0.0f32; 2]; (SR * 2.0) as usize];
+    for color in ["White", "Pink"] {
+        let y = through(&format!("Blocks.Noise.new('n', {{ level = -40, color = '{color}' }})"), quiet.clone());
+        for ch in 0..2 {
+            let level = rms_db(&y[(SR * 0.5) as usize..], ch);
+            assert!((level + 40.0).abs() < 1.0, "{color}, channel {ch}: {level:.2} dB RMS");
+        }
+        // Each channel its own noise: not the same signal.
+        let same = y.iter().filter(|f| (f[0] - f[1]).abs() < 1e-9).count();
+        assert!(same < y.len() / 100, "{color}: channels identical");
+    }
+    let y = through("Blocks.Noise.new('n', { level = -90 })", quiet.clone());
+    assert!(y.iter().all(|f| f[0] == 0.0 && f[1] == 0.0), "off must be exactly silent");
+}
+
+#[test]
+fn pink_noise_falls_three_db_per_octave() {
+    let quiet = vec![[0.0f32; 2]; (SR * 4.0) as usize];
+    let y = through("Blocks.Noise.new('n', { level = -30, color = 'Pink' })", quiet);
+    // Average power in a third-octave around each frequency (Goertzel at a few frequencies).
+    let band = |hz: f32| -> f32 {
+        let ks = [0.9f32, 0.95, 1.0, 1.05, 1.1];
+        let p: f32 = ks.iter().map(|k| 10f32.powf(tone_db(&y[(SR * 0.5) as usize..], hz * k, 0) / 10.0)).sum::<f32>() / ks.len() as f32;
+        10.0 * p.log10()
+    };
+    let slope = (band(4000.0) - band(250.0)) / 4.0; // 4 octaves
+    assert!((slope + 3.0).abs() < 1.0, "{slope:.2} dB/octave");
+}
+
+#[test]
+fn noise_follows_the_signal() {
+    let quiet = vec![[0.0f32; 2]; (SR * 1.0) as usize];
+    let full = "Blocks.Noise.new('n', { level = -40, follow = 100 })";
+    // Following fully: no signal, no noise.
+    let y = through(full, quiet.clone());
+    assert!(rms_db(&y[(SR * 0.5) as usize..], 0) < -90.0);
+    // Under a −6 dBFS tone it is at its level (the tone itself is far above, so measure next to it).
+    let x = sine(100.0, -6.0, 1.0);
+    let with = through(full, x.clone());
+    let added: Vec<Frame> = with.iter().zip(&x).map(|(a, b)| [a[0] - b[0], a[1] - b[1]]).collect();
+    let level = rms_db(&added[(SR * 0.5) as usize..], 0);
+    assert!((level + 40.0).abs() < 1.5, "{level:.2} dB RMS under the tone");
+}

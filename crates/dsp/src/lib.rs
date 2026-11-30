@@ -14,6 +14,8 @@
 
 mod fx;
 pub use fx::comp_static;
+pub use fx::distortion::TAPE_SPEEDS;
+pub use fx::utility::NOISE_OFF_DB;
 mod linear;
 pub mod bands;
 pub mod scope;

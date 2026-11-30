@@ -124,14 +124,22 @@ Chains are sketches; values are starting points to tune by ear.
   with its chirp) — today there is one FDN reverb. Later: convolution for measured rooms.
 
 ### Tape Machine
-- Chain: `Tape` (drive, wow, flutter) → head bump (`PeakEq`, frequency by speed) → HF roll-off by
-  speed → gentle compression → hiss (noise, follows the level a little) → `Gain`.
-- Macros: **Drive**, **Speed** (7.5 / 15 / 30 ips: bump and roll-off move together), **Wow &
-  Flutter**, **Hiss**, **Age** (all of it a bit worse at once), Mix, Output.
+**Built 2026-11-30** (`patches/tape-machine`, replaces Tape Glow, which stays in `test-patches/`).
+- Chain: a Parallel (dry | wet) blends the machine in: `Tape` (drive, wow, flutter, **speed**) →
+  worn heads (`LowPass`, moved by Age) → gentle compression → a trim (Drive turns it down, so more
+  drive is more colour, not more level) → hiss (`Noise`, pink, following the music by half) → `Gain`.
+- Speed is the Tape block's own setting (a choice: 7.5 / 15 / 30 ips), which moves its head bump
+  and its roll-off together (40 / 60 / 90 Hz at +3 / +2.5 / +2 dB; from 10 / 15 / 20 kHz). The
+  Speed macro drives it, so it is a choice too (a three-way switch on the surface, option names in
+  the host and the dock). Built instead of a separate head-bump EQ and low-pass.
+- Macros: **Drive**, **Speed**, **Wow & Flutter**, **Hiss** (0 = off: the patch is silent on
+  silence), **Age** (more wobble, more hiss, duller heads, a little more drive), Mix, Output.
 - Snapshots: 15 ips clean, 7.5 ips warm, 30 ips mastering, Old cassette.
-- Surface: Tape Glow's reels and VU meters, extended.
-- Test: head bump peak within 1 dB of the speed's target; hiss at 0 is silent.
-- Needs: **Noise** block; a choice-type macro for Speed would be nicer than a knob.
+- Surface: Tape Glow's deck; the reels turn at the tape's speed; seven controls in a row.
+- Tests: the head bump within 1 dB of each speed's target; Hiss at 0 exactly silent, up audible;
+  Drive 0 → 1 changes the level by less than 2.5 dB.
+- New along the way: the **Noise** block, Tape's `speed`, and `min_label` on knobs (Noise's level
+  reads "Off" at −90 dB).
 
 ### Tamer
 **Built 2026-11-29** (`patches/tamer`): eight dynamic EQ cuts from a loop; Depth, Sensitivity, Focus (slides all eight, two octaves down to one up), Sharpness, Speed, Output. Spread was dropped (Focus and Spread would both drive the frequencies). Each band's own detector already hears only its band, so no detector chains. It reacts to *loud* resonances (an absolute threshold), not to resonances relative to their neighbours as soothe does: that needs a new block. Tested: a −6 dB resonance cut 4+ dB, a −45 dB one and a 200 Hz tone untouched.
@@ -226,7 +234,7 @@ Next for it:
 | ~~Macros that drive nothing (read by the surface)~~ built 2026-11-30 (a macro of its own options) | Visualizer, Tape Machine, In Key |
 | Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
 | Reverb algorithms: plate, spring | Room / Plate / Spring |
-| Noise block | Tape Machine |
+| ~~Noise block~~ built 2026-11-30 | Tape Machine |
 | Resonator notes as params | In Key |
 | Key detection in the analysis; the AI's layer-2 tools | In Key, Master |
 | ~~`ms | sync` on block times~~ built 2026-11-29 (choice/toggle params, timed knob cells) | Throw Delay, Room / Plate / Spring |
@@ -241,6 +249,7 @@ Next for it:
    factory patches moved to `test-patches/`. Their snapshots wait for step 1.
 3. ~~**Visualizer**~~ built: band levels + hits, soft components (2026-11-29); its four styles,
    the options macro and `Series` (2026-11-30).
-4. **Tape Machine** (Noise), **Room / Plate / Spring** (plate + spring algorithms).
+4. ~~**Tape Machine**~~ built 2026-11-30 (Noise, Tape speed); **Room / Plate / Spring** (plate +
+   spring algorithms).
 5. **Master** (meters, true peak, auto-gain), **In Key** (resonator params, key detection).
 6. Passive mode shows the Visualizer.

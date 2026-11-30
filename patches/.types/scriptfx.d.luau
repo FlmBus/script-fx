@@ -111,7 +111,10 @@ declare extern type RingModBlock extends Block with
   params: { freq: Param, mix: Param }
 end
 declare extern type TapeBlock extends Block with
-  params: { drive: Param, wow: Param, flutter: Param, mix: Param }
+  params: { drive: Param, wow: Param, flutter: Param, mix: Param, speed: Param }
+end
+declare extern type NoiseBlock extends Block with
+  params: { level: Param, color: Param, follow: Param }
 end
 declare extern type MorphFilterBlock extends Block with
   params: { freq: Param, morph: Param, resonance: Param }
@@ -308,6 +311,11 @@ declare Blocks: {
   DelayLine: { new: (id: string, o: { time: Setting?, oversampling: number? }?) -> DelayLineBlock },
   --- Utility · polarity inversion (default "both")
   Invert: { new: (id: string, o: { channels: ("both" | "left" | "right")?, oversampling: number? }?) -> InvertBlock },
+  --- Utility · adds noise: level dB RMS (-90..-20, default -60; -90 = off, exactly silent), color
+  --- "White" | "Pink" (default Pink: -3 dB/octave, like tape hiss), follow % (0 = steady; 100 = only as
+  --- loud as the signal lets it be, full at -6 dBFS: hiss that breathes with the music). Each channel
+  --- its own noise
+  Noise: { new: (id: string, o: { level: Setting?, color: ("White" | "Pink" | number)?, follow: Setting?, oversampling: number? }?) -> NoiseBlock },
   --- Utility · removes DC offset (high-pass at 5 Hz)
   DCBlock: { new: (id: string, o: { oversampling: number? }?) -> DCBlockBlock },
   --- Utility · passive peak meter at this point of the chain (a component `source`, level like Meters.IN)
@@ -344,8 +352,9 @@ declare Blocks: {
   --- Distortion · ring modulator with a sine at freq Hz (metallic, bell-like), mix %
   RingMod: { new: (id: string, o: { freq: Setting?, mix: Setting?, oversampling: number? }) -> RingModBlock },
   --- Distortion · tape: drive dB (default 6, asymmetric saturation + head bump + HF loss), wow % and
-  --- flutter % (pitch wobble, default 0), mix %
-  Tape: { new: (id: string, o: { drive: Setting?, wow: Setting?, flutter: Setting?, mix: Setting?, oversampling: number? }?) -> TapeBlock },
+  --- flutter % (pitch wobble, default 0), mix %, speed "7.5 ips" | "15 ips" | "30 ips" (default 30:
+  --- head bump 40 / 60 / 90 Hz, +3 / +2.5 / +2 dB; highs rolling off from 10 / 15 / 20 kHz)
+  Tape: { new: (id: string, o: { drive: Setting?, wow: Setting?, flutter: Setting?, mix: Setting?, speed: ("7.5 ips" | "15 ips" | "30 ips" | number)?, oversampling: number? }?) -> TapeBlock },
 
   --- Filter · state-variable filter: morph % 0 = low-pass, 50 = band-pass, 100 = high-pass (default 0);
   --- resonance % (default 0)
