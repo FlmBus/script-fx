@@ -169,6 +169,9 @@ pub struct ReverbSpec {
     pub amount: Option<ParamRef>,
     /// Reverb: > 0.5 = frozen (infinite decay, no new input).
     pub freeze: Option<ParamRef>,
+    /// Reverb: the algorithm, a choice: Room (an 8-line FDN), Plate (Dattorro), Spring
+    /// (dispersive all-passes: the chirp).
+    pub algorithm: Option<ParamRef>,
 }
 
 /// One block of the chain: what every block has (id, oversampling) plus its kind.

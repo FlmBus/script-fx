@@ -153,7 +153,7 @@ declare extern type DelayBlock extends Block with
   params: { time: Param, feedback: Param, mix: Param, synced: Param }
 end
 declare extern type ReverbBlock extends Block with
-  params: { size: Param, decay: Param, damping: Param, predelay: Param, width: Param, mix: Param, freeze: Param }
+  params: { size: Param, decay: Param, damping: Param, predelay: Param, width: Param, mix: Param, freeze: Param, algorithm: Param }
 end
 declare extern type ShimmerBlock extends Block with
   params: { size: Param, decay: Param, damping: Param, predelay: Param, width: Param, mix: Param, pitch: Param, amount: Param }
@@ -394,10 +394,12 @@ declare Blocks: {
   --- Space · echo: time ms (1..4000, default 375) or sync, feedback % (default 35), mix % (default 30),
   --- pingpong (bounce L/R); feedback_chain processes every repeat (e.g. a filter, a crusher, a pitch shift)
   Delay: { new: (id: string, o: { time: Setting?, sync: Sync?, synced: Toggle?, feedback: Setting?, mix: Setting?, pingpong: boolean?, feedback_chain: Chain?, oversampling: number? }?) -> DelayBlock },
-  --- Space · reverb (8-line feedback delay network): size % (default 50), decay s (RT60, default 2),
-  --- damping % (default 50), predelay ms (default 0), width % (default 100), mix % (default 30),
-  --- freeze (a switch: infinite sustain, no new input)
-  Reverb: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, freeze: Toggle?, oversampling: number? }?) -> ReverbBlock },
+  --- Space · reverb: algorithm "Room" (default: an 8-line feedback delay network), "Plate" (Dattorro's
+  --- plate: dense at once, bright, smooth) or "Spring" (dispersive: every echo a chirp, the "boing";
+  --- no lows, top at ~4.3 kHz); size % (default 50), decay s (RT60, default 2), damping % (default 50),
+  --- predelay ms (default 0), width % (default 100), mix % (default 30), freeze (a switch: infinite
+  --- sustain, no new input). Changing the algorithm crossfades (50 ms)
+  Reverb: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, freeze: Toggle?, algorithm: ("Room" | "Plate" | "Spring" | number)?, oversampling: number? }?) -> ReverbBlock },
   --- Space · shimmer reverb: the reverb's tail is pitch-shifted back into it (pitch semitones, default 12;
   --- amount %, default 50); other settings as Reverb
   Shimmer: { new: (id: string, o: { size: Setting?, decay: Setting?, damping: Setting?, predelay: Setting?, width: Setting?, mix: Setting?, pitch: Setting?, amount: Setting?, oversampling: number? }?) -> ShimmerBlock },

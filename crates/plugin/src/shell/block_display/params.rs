@@ -95,7 +95,10 @@ pub(super) fn caption(kind: &BlockKind, v: V, show: &dyn Fn(&ParamRef) -> String
                 format!("{} at {}", show(color).to_lowercase(), show(level))
             }
         }
-        BlockKind::Reverb(r) => join(&[("", &r.decay), ("damping ", &r.damping), ("predelay ", &r.predelay)]),
+        BlockKind::Reverb(r) => match &r.algorithm {
+            Some(a) => format!("{} · {}", show(a).to_lowercase(), join(&[("", &r.decay), ("damping ", &r.damping), ("predelay ", &r.predelay)])),
+            None => join(&[("", &r.decay), ("damping ", &r.damping), ("predelay ", &r.predelay)]),
+        },
         BlockKind::Shimmer(r) => match (&r.pitch, &r.amount) {
             (Some(p), Some(a)) => format!("{} · {} · amount {}", show(&r.decay), show(p), show(a)),
             _ => show(&r.decay),

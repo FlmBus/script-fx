@@ -660,7 +660,7 @@ define("AutoPan", "auto_pan", { hz("rate", 0.01, 20, 1), "sync:sync", synced_fie
 define("Delay", "delay", { ms("time", 1, 4000, 375), "sync:sync", synced_field, pct("feedback", 0, 100, 35), pct("mix", 0, 100, 30),
                            "pingpong:boolean", "feedback_chain:chain" })
 -- freeze: > 0.5 = infinite sustain (a switch; drive it with a macro)
-define("Reverb", "reverb", reverb({ toggle("freeze", false) }))
+define("Reverb", "reverb", reverb({ toggle("freeze", false), choice("algorithm", { "Room", "Plate", "Spring" }, "Room") }))
 define("Shimmer", "shimmer", reverb({ num("st")("pitch", -24, 24, 12, { decimals = 0 }), pct("amount", 0, 100, 50) }))
 
 -- Pitch
