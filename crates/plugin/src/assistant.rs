@@ -391,7 +391,7 @@ mod tests {
         let h = a.history();
         assert_eq!(h.len(), 2);
         assert!(h[1].text.contains("Darker / Saturated"));
-        a.log[1] = Item::Ask(Ask { reply: String::new(), questions: vec![q], picks: Some(vec![Pick { labels: vec!["Darker".into()], other: String::new() }]) });
+        a.log[1] = Item::Ask(Ask { reply: String::new(), questions: vec![q], picks: Some(vec![Pick { labels: vec!["Darker".into()], other: String::new(), ..Pick::default() }]) });
         a.log.push(Item::Reply("done".into()));
         let h = a.history();
         assert_eq!(h.iter().map(|m| m.role).collect::<Vec<_>>(), [Role::User, Role::Assistant, Role::User, Role::Assistant]);

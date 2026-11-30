@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use check::check;
 pub use claude::{ClaudeCli, find_claude};
 pub use http::OpenAiCompat;
-pub use prompt::{Choice, Pick, Question, answers, asked};
+pub use prompt::{Choice, Pick, Question, answers, asked, clarifying};
 pub use turn::{Asking, Outcome, Progress, Turn, run};
 pub use workspace::{Applied, Proposal};
 

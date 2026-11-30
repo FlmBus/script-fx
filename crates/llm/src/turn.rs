@@ -76,8 +76,11 @@ pub fn run(
             Step::Done(outcome) => return Ok(outcome),
             Step::Ask(_, _) if asks == ASKS => vec![format!("you already asked {ASKS} times for this message: decide yourself, don't ask again")],
             Step::Ask(reply, questions) => {
-                asks += 1;
                 let picks = ask(Asking { reply: &reply, questions: &questions })?;
+                // Explaining a question the user didn't understand isn't a new round.
+                if !prompt::clarifying(&picks) {
+                    asks += 1;
+                }
                 req.messages.push(Message { role: Role::Assistant, text });
                 req.messages.push(Message { role: Role::User, text: prompt::answers(&questions, &picks) });
                 continue;
@@ -205,7 +208,7 @@ mod tests {
         let seen = Mutex::new(Vec::new());
         let r = run(&turn(), &f, &Cancel::default(), &|_| {}, &|a| {
             seen.lock().unwrap().push((a.reply.to_string(), a.questions[0].options.len()));
-            Ok(vec![Pick { labels: vec!["Darker".into()], other: "a bit".into() }])
+            Ok(vec![Pick { labels: vec!["Darker".into()], other: "a bit".into(), ..Pick::default() }])
         });
         assert!(r.unwrap().proposal.is_some());
         assert_eq!(seen.into_inner().unwrap(), [("One thing first.".to_string(), 2)]);
@@ -227,6 +230,23 @@ mod tests {
         // One option only: sent back as a problem, never shown.
         let (r, asked) = go(vec![ask(vec![question(&["A"])]), answer(GOOD)]);
         assert!(r.is_ok() && asked[1].contains("2 to 4 options"));
+    }
+
+    #[test]
+    fn clarifying_asks_again_without_using_a_round() {
+        let q = || ask(vec![question(&["A", "B"])]);
+        let f = Fake(Mutex::new(vec![q(), q(), q(), answer(GOOD)]), Mutex::default());
+        let n = Mutex::new(0);
+        let r = run(&turn(), &f, &Cancel::default(), &|_| {}, &|_| {
+            let mut n = n.lock().unwrap();
+            *n += 1;
+            // First round: "needs clarification"; the next two are real answers.
+            Ok(vec![Pick { clarify: *n == 1, ..Pick::default() }])
+        });
+        assert!(r.is_ok() && *n.lock().unwrap() == 3);
+        let sent = f.1.into_inner().unwrap();
+        assert!(sent[1].contains("needs clarification") && sent[1].contains("explain"), "{}", sent[1]);
+        assert!(!sent[3].contains("don't ask again"), "{}", sent[3]);
     }
 
     #[test]

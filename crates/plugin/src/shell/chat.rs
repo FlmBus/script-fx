@@ -39,12 +39,15 @@ enum Entry {
     NewChat,
 }
 
-/// The model's questions as a card: clickable options and an "Other" field per question.
+/// The model's questions as a card, one question at a time: clickable options, an "Other"
+/// field and "Needs clarification" per question, Back / Next between them.
 struct AskCard {
     reply: String,
     questions: Vec<Question>,
     /// The user's picks so far (the final ones once answered).
     picks: Vec<Pick>,
+    /// The question on screen.
+    step: usize,
     /// The turn waits on this card.
     open: bool,
     answered: bool,
@@ -53,8 +56,16 @@ struct AskCard {
 impl AskCard {
     /// Every question has an answer.
     fn ready(&self) -> bool {
-        self.picks.iter().all(|p| !p.labels.is_empty() || !p.other.trim().is_empty())
+        self.picks.iter().all(answered)
     }
+
+    fn last(&self) -> bool {
+        self.step + 1 >= self.questions.len()
+    }
+}
+
+fn answered(p: &Pick) -> bool {
+    p.clarify || !p.labels.is_empty() || !p.other.trim().is_empty()
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +86,12 @@ pub enum Message {
     /// Card at this log index, question, option.
     Pick(usize, usize, usize),
     Other(usize, usize, String),
+    /// Toggle "needs clarification" on a question.
+    Clarify(usize, usize),
+    /// Card, step to show.
+    Step(usize, usize),
+    /// Enter in the "Other" field: Next, or Answer on the last question.
+    Submit(usize),
     Answer(usize),
     /// Answer with nothing: the model decides.
     Skip(usize),
@@ -117,6 +134,7 @@ impl Chat {
                     reply: q.reply.clone(),
                     questions: q.questions.clone(),
                     picks: vec![Pick::default(); q.questions.len()],
+                    step: 0,
                     open: false,
                     answered: false,
                 }),
@@ -192,6 +210,7 @@ impl Chat {
                     let (question, pick) = (card.questions.get(q)?, card.picks.get_mut(q)?);
                     let label = question.options.get(o).map(|c| c.label.clone())?;
                     let had = pick.labels.contains(&label);
+                    pick.clarify = false;
                     if question.multi {
                         pick.labels.retain(|l| *l != label);
                         if !had {
@@ -210,7 +229,34 @@ impl Chat {
                         if !multi {
                             pick.labels.clear();
                         }
+                        pick.clarify = false;
                         pick.other = text;
+                    }
+                }
+            }
+            Message::Clarify(i, q) => {
+                if let Some(Entry::Ask(card)) = self.log.get_mut(i).filter(|e| matches!(e, Entry::Ask(c) if c.open))
+                    && let Some(pick) = card.picks.get_mut(q)
+                {
+                    *pick = Pick { clarify: !pick.clarify, ..Pick::default() };
+                }
+            }
+            Message::Step(i, to) => {
+                if let Some(Entry::Ask(card)) = self.log.get_mut(i)
+                    && to < card.questions.len()
+                {
+                    card.step = to;
+                }
+            }
+            Message::Submit(i) => {
+                if let Some(Entry::Ask(card)) = self.log.get_mut(i)
+                    && card.open
+                    && card.picks.get(card.step).is_some_and(answered)
+                {
+                    if !card.last() {
+                        card.step += 1;
+                    } else if card.ready() {
+                        return Some(Event::Answer(i, card.picks.clone()));
                     }
                 }
             }
@@ -424,10 +470,11 @@ fn ask_card(index: usize, card: &AskCard) -> Element<'_, Message> {
             if !p.other.trim().is_empty() {
                 said = if said.is_empty() { p.other.trim().to_string() } else { format!("{said}, {}", p.other.trim()) };
             }
-            let said = match (card.answered, said.is_empty()) {
-                (false, _) => "not answered".to_string(),
-                (true, true) => "skipped".to_string(),
-                (true, false) => said,
+            let said = match (card.answered, p.clarify, said.is_empty()) {
+                (false, _, _) => "not answered".to_string(),
+                (true, true, _) => "needs clarification".to_string(),
+                (true, false, true) => "skipped".to_string(),
+                (true, false, false) => said,
             };
             row![
                 text(format!("{}:", q.header)).size(11.5).font(theme::font::PAPER_SEMIBOLD).color(c.paper_muted),
@@ -438,39 +485,42 @@ fn ask_card(index: usize, card: &AskCard) -> Element<'_, Message> {
         });
         return col.push(column(lines).spacing(3)).into();
     }
-    let mut body = column![].spacing(14);
-    for (qi, (q, pick)) in card.questions.iter().zip(&card.picks).enumerate() {
-        let mut block = column![
-            text(q.header.to_uppercase()).size(10).font(theme::font::PAPER_SEMIBOLD).color(c.paper_muted),
-            text(q.question.as_str()).size(12.5).font(theme::font::PAPER_SEMIBOLD).color(c.paper_ink).line_height(1.4),
-        ]
-        .spacing(3);
-        let mut options = column![].spacing(5);
-        for (oi, o) in q.options.iter().enumerate() {
-            options = options.push(option(o, pick.labels.contains(&o.label), q.multi, Message::Pick(index, qi, oi)));
-        }
-        options = options.push(other(&pick.other, index, qi));
-        block = block.push(container(options).padding(Padding { top: 5.0, ..Padding::ZERO }));
-        body = body.push(block);
+    let (qi, n) = (card.step.min(card.questions.len().saturating_sub(1)), card.questions.len());
+    let (Some(q), Some(pick)) = (card.questions.get(qi), card.picks.get(qi)) else { return col.into() };
+    let mut top = row![text(q.header.to_uppercase()).size(10).font(theme::font::PAPER_SEMIBOLD).color(c.paper_muted)].align_y(Center);
+    if n > 1 {
+        top = top.push(space::horizontal()).push(text(format!("{} of {n}", qi + 1)).size(10).font(theme::font::PAPER).color(c.paper_muted));
     }
-    body = body.push(
-        row![
-            space::horizontal(),
-            sheet::small(sheet::label("Skip"), Some(Message::Skip(index))),
-            button(container(text("Answer").size(12).font(theme::font::PAPER_SEMIBOLD)).center_y(Fill))
-                .on_press_maybe(card.ready().then_some(Message::Answer(index)))
-                .height(26)
-                .padding(Padding { left: 14.0, right: 14.0, ..Padding::ZERO })
-                .style(theme::signal),
-        ]
-        .spacing(6)
-        .align_y(Center),
+    let mut head = column![top, text(q.question.as_str()).size(12.5).font(theme::font::PAPER_SEMIBOLD).color(c.paper_ink).line_height(1.4)].spacing(3);
+    if q.multi {
+        head = head.push(text("Pick any that fit.").size(11).font(theme::font::PAPER).color(c.paper_muted));
+    }
+    let mut options = column![].spacing(5);
+    for (oi, o) in q.options.iter().enumerate() {
+        options = options.push(option(&o.label, &o.description, pick.labels.contains(&o.label), q.multi, Message::Pick(index, qi, oi)));
+    }
+    options = options.push(other(&pick.other, index, qi));
+    options = options.push(option("Needs clarification", "The assistant explains this question first.", pick.clarify, false, Message::Clarify(index, qi)));
+    let body = column![head, container(options).padding(Padding { top: 5.0, ..Padding::ZERO })].spacing(3);
+
+    let mut buttons = row![space::horizontal(), sheet::small(sheet::label("Skip"), Some(Message::Skip(index)))].spacing(6).align_y(Center);
+    if qi > 0 {
+        buttons = buttons.push(sheet::small(sheet::label("Back"), Some(Message::Step(index, qi - 1))));
+    }
+    let (label, msg) = if card.last() { ("Answer", card.ready().then_some(Message::Answer(index))) } else { ("Next", answered(pick).then_some(Message::Step(index, qi + 1))) };
+    buttons = buttons.push(
+        button(container(text(label).size(12).font(theme::font::PAPER_SEMIBOLD)).center_y(Fill))
+            .on_press_maybe(msg)
+            .height(26)
+            .padding(Padding { left: 14.0, right: 14.0, ..Padding::ZERO })
+            .style(theme::signal),
     );
+    let body = column![body, buttons].spacing(14);
     col.push(container(body).padding(12).width(Fill).style(theme::paper_raised)).into()
 }
 
 /// One option: a radio dot or a check box, the label and what it means.
-fn option<'a>(o: &'a llm::Choice, on: bool, multi: bool, msg: Message) -> Element<'a, Message> {
+fn option<'a>(label: &'a str, description: &'a str, on: bool, multi: bool, msg: Message) -> Element<'a, Message> {
     let c = theme::c();
     let mark = container(space::horizontal().width(0))
         .width(12)
@@ -484,9 +534,9 @@ fn option<'a>(o: &'a llm::Choice, on: bool, multi: bool, msg: Message) -> Elemen
             },
             ..Default::default()
         });
-    let mut words = column![text(o.label.as_str()).size(12).font(theme::font::PAPER_SEMIBOLD).color(c.paper_ink)].spacing(1);
-    if !o.description.trim().is_empty() {
-        words = words.push(text(o.description.as_str()).size(11).font(theme::font::PAPER).color(c.paper_muted).line_height(1.35));
+    let mut words = column![text(label).size(12).font(theme::font::PAPER_SEMIBOLD).color(c.paper_ink)].spacing(1);
+    if !description.trim().is_empty() {
+        words = words.push(text(description).size(11).font(theme::font::PAPER).color(c.paper_muted).line_height(1.35));
     }
     button(row![container(mark).padding(Padding { top: 2.0, ..Padding::ZERO }), words].spacing(9))
         .on_press(msg)
@@ -508,7 +558,7 @@ fn other<'a>(value: &'a str, index: usize, q: usize) -> Element<'a, Message> {
     let c = theme::c();
     text_input("Other…", value)
         .on_input(move |s| Message::Other(index, q, s))
-        .on_submit(Message::Answer(index))
+        .on_submit(Message::Submit(index))
         .size(12)
         .font(theme::font::PAPER)
         .padding(Padding { top: 6.0, bottom: 6.0, left: 10.0, right: 10.0 })
