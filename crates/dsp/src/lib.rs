@@ -16,6 +16,7 @@ mod fx;
 pub use fx::comp_static;
 mod linear;
 pub mod bands;
+pub mod scope;
 pub mod modulators;
 mod oversample;
 pub mod preview;

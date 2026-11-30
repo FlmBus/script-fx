@@ -38,7 +38,7 @@ local Surface = Component.define {
         items[#items + 1] = NeonKnob.new { key = k.label, label = k.label, bind = k.macro, color = k.color, x = k.x, y = 336 }
       end
     else
-      items[#items + 1] = Spectrum.new { series = "spectrum", x = 120, y = 336, w = 600, h = 140 }
+      items[#items + 1] = Spectrum.new { series = Series.SPECTRUM, x = 120, y = 336, w = 600, h = 140 }
     end
     return items
   end,

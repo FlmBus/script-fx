@@ -346,7 +346,7 @@ impl Ui {
         n.bind = reference(&props, "bind");
         n.synced = reference(&props, "synced");
         n.source = reference(&props, "source");
-        n.series = props.get::<Option<String>>("series").ok().flatten();
+        n.series = reference(&props, "series");
         n.animated = n.def.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false)
             || props.get::<Option<bool>>("animated").ok().flatten().unwrap_or(false);
         n.soft = props.get::<Option<f32>>("soft").ok().flatten()

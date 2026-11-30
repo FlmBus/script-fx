@@ -151,6 +151,16 @@ local KINDS = {
   setting  = { function(v) return type(v) == "number" or type(v) == "string" or type(v) == "boolean" end,
                "a number (the start value; to control it, use block.params.<name>)" },
   settings = { list_of(function(v) return type(v) == "number" end), "a non-empty list of numbers" },
+  -- A macro's own options (a macro that drives nothing; the surface reads which one is picked).
+  labels   = { function(v)
+    if not is_list(v) or #v < 2 then return false end
+    local seen = {}
+    for _, x in ipairs(v) do
+      if type(x) ~= "string" or x == "" or seen[x] then return false end
+      seen[x] = true
+    end
+    return true
+  end, "a list of at least 2 different names" },
   chain    = { function(v) return is(v, Chain) end, "a Chain" },
   chains   = { list_of(function(v) return is(v, Chain) end), "a non-empty list of Chains" },
   macros   = { list_of(function(v) return is(v, Macro) end), "a non-empty list of Macros" },
@@ -263,7 +273,7 @@ end
 Macro.__index = Macro
 Macro.__name = "Macro"
 
-local MACRO_FIELDS = parse_fields { "default:number" }
+local MACRO_FIELDS = parse_fields { "default:number", "options:labels" }
 local TARGET_FIELDS = parse_fields { "from:number", "to:number", "curve:curve" }
 
 function Macro.new(id, name, o)
@@ -272,7 +282,10 @@ function Macro.new(id, name, o)
   check_name(what, name, 2)
   o = options(what, o, MACRO_FIELDS, 2)
   if o.default and (o.default < 0 or o.default > 1) then fail(what .. ": default must be 0..1", 2) end
-  return setmetatable({ id = id, name = name, default = o.default, targets = {}, __ref = "macro." .. id }, Macro)
+  -- options: the macro is a choice of its own that drives nothing (a Visualizer's Style); the
+  -- surface reads it as p.options / p.choice. Its travel is split evenly between the options.
+  return setmetatable({ id = id, name = name, default = o.default, options = o.options, targets = {},
+                        __ref = "macro." .. id }, Macro)
 end
 
 function Macro:drives(param, o)
@@ -281,6 +294,9 @@ function Macro:drives(param, o)
     fail(fmt("Macro '%s': drives() expects a Param, got %s", self.id, describe(param)), 2)
   end
   local what = fmt("Macro '%s' -> '%s'", self.id, param.id)
+  if self.options then
+    fail(fmt("Macro '%s' has options, so it drives nothing: the surface reads it (p.choice)", self.id), 2)
+  end
   if param.fixed then
     fail(what .. ": this switch can't be driven by a macro (like Serum's BPM switch, it only changes how a knob is read)", 2)
   end
@@ -947,7 +963,13 @@ for _, b in { { "LOW", "low" }, { "LOW_MID", "low_mid" }, { "HIGH_MID", "high_mi
   Meters[b[1] .. "_HIT"] = { __ref = "meter.hit." .. b[2] }
 end
 
-_G.Macro, _G.Chain, _G.Blocks, _G.Patch, _G.Meters = Macro, Chain, Blocks, Patch, Meters
+-- Live data a surface component can draw (`series = Series.SPECTRUM`, read as p.series): the
+-- plugin's output as a spectrum (96 bands 20 Hz–20 kHz, each 0..1), a waveform (256 points −1..1,
+-- ~43 ms, standing still on a steady tone) or stereo samples (512 left/right pairs −1..1).
+local Series = { SPECTRUM = { __ref = "series.spectrum" }, WAVEFORM = { __ref = "series.waveform" },
+                 STEREO = { __ref = "series.stereo" } }
+
+_G.Macro, _G.Chain, _G.Blocks, _G.Patch, _G.Meters, _G.Series = Macro, Chain, Blocks, Patch, Meters, Series
 -- The old API, with directions (patches from before block params).
 _G.Param = setmetatable({}, { __index = function()
   error("Param.new is gone: every param belongs to a block. Set the start value on the block "
@@ -1013,13 +1035,15 @@ return function(p)
   for i, m in ipairs(p.macros) do
     if macro_ids[m.id] then error(fmt("macro '%s' is listed twice (or two macros share that id)", m.id), 0) end
     macro_ids[m.id] = true
-    if #m.targets == 0 then error(fmt("macro '%s' drives nothing; add :drives(param)", m.id), 0) end
+    if #m.targets == 0 and not m.options then
+      error(fmt("macro '%s' drives nothing; add :drives(param), or give it options for the surface to read", m.id), 0)
+    end
     local targets = {}
     for j, t in ipairs(m.targets) do
       use(t.param)
       targets[j] = { param = t.param.id, from = t.from, to = t.to, curve = t.curve }
     end
-    macros[i] = { id = m.id, name = m.name, default = m.default, targets = targets }
+    macros[i] = { id = m.id, name = m.name, default = m.default, options = m.options, targets = targets }
   end
   local assignments = {}
   for i, a in ipairs(p.assignments) do

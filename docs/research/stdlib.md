@@ -194,11 +194,26 @@ What it took (all usable by any patch surface):
 - In the standalone (release, Xvfb + software Vulkan, a drum loop as input): the surface costs
   ~3.5 ms per frame, the images ~1 MiB/s.
 
+**Styles built 2026-11-30**, picked by a **Style** macro (Bloom, Spectrum, Scope, Stereo; also
+factory snapshots, and a quiet switch at the surface's foot):
+- **Spectrum**: the output's spectrum as a glowing curve, lows warm on the left, highs cool.
+- **Scope**: the waveform, standing still on a steady tone.
+- **Stereo**: a vectorscope (mono is vertical, wide spreads sideways), distance drawn as its
+  square root so a mix at normal level fills it.
+
+What it took (usable by any patch):
+- **A macro of its own options** (`Macro.new(id, name, { options = { … } })`): it drives
+  nothing; the surface binds it and reads `p.options` / `p.choice`; its travel is split evenly;
+  the host shows the option's name; the default surface shows it as a choice.
+- **Live data, `Series`** (`dsp/src/scope.rs`, `shell/series.rs`): the audio thread keeps the
+  output's last 8192 frames in a ring (atomics, no allocation); the editor computes only what a
+  component on screen asks for, once per frame, on the UI thread. `Series.SPECTRUM`: 96 log-spaced
+  bands 20 Hz–20 kHz, 0..1 over 78 dB, tilted +4.5 dB/octave, narrow valleys filled (peaks keep
+  their height), rising at once, falling 1.2 per second. `Series.WAVEFORM`: 256 points over
+  ~43 ms from a rising zero crossing found between samples. `Series.STEREO`: the last 512 frames
+  as left/right pairs. Tested with tones (`dsp::scope` tests).
+
 Next for it:
-- **Styles**, picked by a **Style** macro: Spectrum, Scope (waveform), Stereo (vectorscope), the
-  current one as "Bloom". Needs a macro that drives nothing (the surface reads it; today a macro
-  must drive a param) or a choice macro, and for the other styles live data beyond levels: a
-  spectrum, a waveform window, stereo samples (`series` is wired but the shell feeds nothing).
 - **Passive mode** shows it instead of the plain card.
 
 ## What it needs (the roadmap the set pulls in)
@@ -207,8 +222,8 @@ Next for it:
 |---|---|
 | **Factory snapshots** (shipped in the patch folder, listed with the user's) | all of them |
 | ~~Library with groups and a one-line description~~ built 2026-11-29: `description` in `Patch.new`; two sections, Standard library and Your patches | all of them |
-| Live surface data: spectrum, waveform, stereo (band levels and hits: built 2026-11-29) | Visualizer, Master, Tamer, passive mode |
-| Macros that drive nothing (read by the surface) or choice macros | Visualizer, Tape Machine, In Key |
+| ~~Live surface data: spectrum, waveform, stereo~~ built 2026-11-30 (`Series`; band levels and hits 2026-11-29) | Visualizer, Master, Tamer, passive mode |
+| ~~Macros that drive nothing (read by the surface)~~ built 2026-11-30 (a macro of its own options) | Visualizer, Tape Machine, In Key |
 | Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
 | Reverb algorithms: plate, spring | Room / Plate / Spring |
 | Noise block | Tape Machine |
@@ -224,8 +239,8 @@ Next for it:
 2. ~~Patches that need nothing new~~ **built 2026-11-29**: Air, Bleed Gate, Tamer, Bus Glue,
    Vocal Chain, Throw Delay, each with its promises tested (`crates/dsp/tests/stdlib.rs`); the old
    factory patches moved to `test-patches/`. Their snapshots wait for step 1.
-3. **Visualizer**: first version built (band levels + hits, soft components); next its styles
-   (the target-less macro, spectrum / waveform / stereo data).
+3. ~~**Visualizer**~~ built: band levels + hits, soft components (2026-11-29); its four styles,
+   the options macro and `Series` (2026-11-30).
 4. **Tape Machine** (Noise), **Room / Plate / Spring** (plate + spring algorithms).
 5. **Master** (meters, true peak, auto-gain), **In Key** (resonator params, key detection).
 6. Passive mode shows the Visualizer.
