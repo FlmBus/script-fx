@@ -60,6 +60,7 @@ local snapshots: { Snapshot } = {
 }
 return Patch.new("Tamer", {
   author = "FlmBus",
+  description = "Calms harsh resonances",
   chain = chain,
   macros = { depth, sensitivity, focus, sharpness, speed, output },
   snapshots = snapshots,

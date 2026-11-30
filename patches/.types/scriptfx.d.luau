@@ -512,8 +512,9 @@ export type ModAssignment = {
 export type Snapshot = { name: string, macros: { [string]: number }?, params: { [Param]: number | boolean | string }? }
 
 declare Patch: {
-  -- macros: order = host automation slots 1..16; surface: the patch surface's root instance
-  new: (name: string, o: { author: string?, chain: Chain?, macros: { Macro }?,
+  -- macros: order = host automation slots 1..16; surface: the patch surface's root instance;
+  -- description: one line (at most 80 characters) on the patch's library card, what it's for
+  new: (name: string, o: { author: string?, description: string?, chain: Chain?, macros: { Macro }?,
                            modulators: { ModulatorConfig }?, assignments: { ModAssignment }?,
                            theme: Theme?, surface: ComponentInstance?, snapshots: { Snapshot }? }?) -> Patch,
 }

@@ -54,6 +54,12 @@ const GRAPH_QUEUE: usize = 16;
 static BUNDLED_PATCHES: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../patches");
 const FACTORY_MANIFEST: &str = ".factory-manifest";
 
+/// Is the patch in this folder one the plugin ships (the standard library)? An edited factory
+/// patch still is; a patch the user (or the assistant) made isn't.
+pub fn is_factory_patch(folder: &str) -> bool {
+    BUNDLED_PATCHES.get_dir(folder).is_some()
+}
+
 /// `$SCRIPTFX_PATCHES`, else `<user data dir>/ScriptFX/patches`
 /// (Linux `~/.local/share`, macOS `~/Library/Application Support`, Windows `%APPDATA%`).
 /// Factory patches are installed/updated there (see [`install_factory_patches`]).

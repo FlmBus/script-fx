@@ -805,7 +805,9 @@ Patch.__name = "Patch"
 
 Patch.__is_patch = true
 
-local PATCH_FIELDS = parse_fields { "author:string", "chain:chain", "macros:macros", "modulators:modulators", "assignments:assignments", "theme:theme", "surface:surface", "snapshots:snapshots" }
+-- A description's longest (characters; the library card cuts it with "…" where it runs out of room).
+local DESCRIPTION_MAX = 80
+local PATCH_FIELDS = parse_fields { "author:string", "description:string", "chain:chain", "macros:macros", "modulators:modulators", "assignments:assignments", "theme:theme", "surface:surface", "snapshots:snapshots" }
 
 -- Factory snapshots: the patch's own named sounds (styles), listed after Init. Each names macro
 -- positions (0..1, by macro or its id) and, for what no macro reaches, knob values (by Param: a
@@ -920,12 +922,18 @@ function Patch.new(name, o)
   check_name("Patch.new", name, 2)
   local what = fmt("Patch '%s'", name)
   o = options(what, o, PATCH_FIELDS, 2)
+  -- The library shows it under the patch's name: one line, what the patch is for.
+  local chars = o.description and (utf8.len(o.description) or #o.description)
+  if o.description and (o.description:find("\n") or chars > DESCRIPTION_MAX) then
+    fail(fmt("%s: description must be one line of at most %d characters (got %d)", what, DESCRIPTION_MAX,
+             chars), 2)
+  end
   if o.chain then take_chain(o.chain, what, 2) end
   if o.theme then check_theme(o.theme, what, 2) end
   local modulators = o.modulators and check_modulators(o.modulators, what, 2) or {}
   local assignments = o.assignments and check_assignments(o.assignments, what, 2) or {}
   local snapshots = o.snapshots and check_snapshots(o.snapshots, o.macros, what, 2) or {}
-  return setmetatable({ name = name, author = o.author, chain = o.chain, macros = o.macros or {},
+  return setmetatable({ name = name, author = o.author, description = o.description, chain = o.chain, macros = o.macros or {},
                         modulators = modulators, assignments = assignments, theme = o.theme,
                         surface = o.surface, snapshots = snapshots }, Patch)
 end
@@ -1024,7 +1032,7 @@ return function(p)
     end
     assignments[i] = { source = a.source, destination = dst, settings = a.settings }
   end
-  return { name = p.name, author = p.author, params = params, macros = macros,
+  return { name = p.name, author = p.author, description = p.description, params = params, macros = macros,
            modulators = p.modulators, assignments = assignments, chain = chain, theme = export_theme(p.theme),
            snapshots = p.snapshots }
 end

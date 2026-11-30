@@ -206,7 +206,7 @@ Next for it:
 | Need | For |
 |---|---|
 | **Factory snapshots** (shipped in the patch folder, listed with the user's) | all of them |
-| **Library with groups and a one-line description** (`Patch.new` has no description today) | all of them |
+| ~~Library with groups and a one-line description~~ built 2026-11-29: `description` in `Patch.new`; two sections, Standard library and Your patches | all of them |
 | Live surface data: spectrum, waveform, stereo (band levels and hits: built 2026-11-29) | Visualizer, Master, Tamer, passive mode |
 | Macros that drive nothing (read by the surface) or choice macros | Visualizer, Tape Machine, In Key |
 | Live LUFS + true-peak meters, true-peak limiting, auto-gain | Master, level matching |
@@ -219,7 +219,8 @@ Next for it:
 ## Build order
 
 1. ~~**Factory snapshots**~~ built 2026-11-29; every standard patch has its styles (3–5 each).
-   **Library descriptions/groups**: still open.
+   ~~**Library descriptions/groups**~~ built 2026-11-29: a one-line `description` under each card's
+   name; the library lists the shipped patches ("Standard library") before the user's ("Your patches").
 2. ~~Patches that need nothing new~~ **built 2026-11-29**: Air, Bleed Gate, Tamer, Bus Glue,
    Vocal Chain, Throw Delay, each with its promises tested (`crates/dsp/tests/stdlib.rs`); the old
    factory patches moved to `test-patches/`. Their snapshots wait for step 1.

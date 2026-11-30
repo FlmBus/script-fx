@@ -45,6 +45,7 @@ local snapshots: { Snapshot } = {
 }
 return Patch.new("Bleed Gate", {
   author = "FlmBus",
+  description = "Opens for its own drum only",
   chain = Chain.new { gate, out },
   macros = macros,
   snapshots = snapshots,

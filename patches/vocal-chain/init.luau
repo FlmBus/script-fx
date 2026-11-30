@@ -48,6 +48,7 @@ local snapshots: { Snapshot } = {
 }
 return Patch.new("Vocal Chain", {
   author = "FlmBus",
+  description = "Clean, level and polish vocals",
   chain = Chain.new { cleanup, mud, deess, opto, fet, body, presence, air, warmth, out },
   macros = macros,
   snapshots = snapshots,

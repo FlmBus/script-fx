@@ -19,6 +19,10 @@ use crate::{FxParams, Shared, patches_root};
 pub struct PatchInfo {
     pub folder: String,
     pub name: String,
+    /// One line under the name (`description` in `Patch.new`).
+    pub description: Option<String>,
+    /// Shipped with the plugin (listed under "Standard library", the others under "Your patches").
+    pub factory_patch: bool,
     pub accent: Color,
     pub bg: Color,
     /// Snapshot names on the card (default: derived from the accent).
@@ -648,6 +652,7 @@ fn scan_library(new_fonts: &mut Vec<Vec<u8>>, snap_root: &Path) -> Vec<PatchInfo
         .filter_map(|dir| {
             let folder = dir.file_name()?.to_str()?.to_string();
             let snapshots = snapshots::list(snap_root, &folder);
+            let factory_patch = crate::is_factory_patch(&folder);
             Some(match Patch::load(&dir) {
                 Ok(p) => {
                     let accent = hex(p.theme.library_accent()).unwrap_or(super::theme::c().frame_ink_2);
@@ -657,6 +662,8 @@ fn scan_library(new_fonts: &mut Vec<Vec<u8>>, snap_root: &Path) -> Vec<PatchInfo
                     ink: hex(p.theme.library_ink()),
                     brand: brand::load(&dir, &p.theme, &p.name, accent, new_fonts),
                     name: p.name,
+                    description: p.description,
+                    factory_patch,
                     folder,
                     broken: false,
                     snapshots,
@@ -665,6 +672,8 @@ fn scan_library(new_fonts: &mut Vec<Vec<u8>>, snap_root: &Path) -> Vec<PatchInfo
                 }
                 Err(_) => PatchInfo {
                     name: folder.clone(),
+                    description: None,
+                    factory_patch,
                     folder,
                     accent: super::theme::c().frame_muted,
                     bg: super::theme::c().frame_raised,

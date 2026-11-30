@@ -8,6 +8,7 @@ local ui = require("@self/ui")
 
 return Patch.new("Visualizer", {
   author = "FlmBus",
+  description = "A view of the audio, no effect",
   chain = Chain.new(),
   theme = { colors = { accent = "#5ee0ff", bg = "#07060d", ink = "#e8e6f2" } },
   surface = ui.Surface.new({}),

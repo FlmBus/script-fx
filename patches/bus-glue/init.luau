@@ -48,6 +48,7 @@ local snapshots: { Snapshot } = {
 }
 return Patch.new("Bus Glue", {
   author = "FlmBus",
+  description = "Gentle glue for the mix bus",
   chain = Chain.new { comp, low, high, warmth, width, clip, out },
   macros = macros,
   snapshots = snapshots,

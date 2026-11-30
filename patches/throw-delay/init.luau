@@ -47,6 +47,7 @@ local snapshots: { Snapshot } = {
 }
 return Patch.new("Throw Delay", {
   author = "FlmBus",
+  description = "Echoes that duck under vocals",
   chain = Chain.new { echo },
   macros = macros,
   snapshots = snapshots,

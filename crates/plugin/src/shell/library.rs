@@ -1,5 +1,7 @@
 //! The patch library, a sheet on the left: one card per patch folder, painted in the patch's own
-//! colours, its snapshots listed inside: "Init" (the patch's defaults), then the saved ones.
+//! colours, with its one-line description under the name and its snapshots listed inside: "Init"
+//! (the patch's defaults), then the patch's own styles, then the saved ones. Two sections: the
+//! patches the plugin ships ("Standard library"), then the user's own ("Your patches").
 
 use std::collections::HashSet;
 
@@ -9,7 +11,7 @@ use nice_plug_iced::iced::{
     widget::{button, column, container, row, scrollable, space, text},
 };
 
-use super::{brand, icons, session::PatchInfo, sheet, theme};
+use super::{brand, icons, knob, session::PatchInfo, sheet, theme};
 use crate::snapshots::INIT;
 
 pub struct Library {
@@ -75,9 +77,19 @@ impl Library {
         .height(48)
         .padding(Padding { left: 16.0, right: 8.0, ..Padding::ZERO });
 
-        let cards = column(patches.iter().map(|p| self.card(p, loaded.as_ref().filter(|(f, _)| *f == p.folder).map(|(_, s)| s.as_str()))))
-            .spacing(theme::SPACE_2)
-            .padding(Padding { left: 12.0, right: 12.0, bottom: 12.0, top: 12.0 });
+        let card = |p: &'a PatchInfo| self.card(p, loaded.as_ref().filter(|(f, _)| *f == p.folder).map(|(_, s)| s.as_str()));
+        let mut cards = column![].spacing(theme::SPACE_2).padding(Padding { left: 12.0, right: 12.0, bottom: 12.0, top: 12.0 });
+        for (title, factory) in [("Standard library", true), ("Your patches", false)] {
+            let mut section = patches.iter().filter(|p| p.factory_patch == factory).peekable();
+            if section.peek().is_none() {
+                continue;
+            }
+            let top = if factory { 0.0 } else { theme::SPACE_2 };
+            cards = cards.push(container(sheet::section_title(title)).padding(Padding { left: 4.0, top, ..Padding::ZERO }));
+            for p in section {
+                cards = cards.push(card(p));
+            }
+        }
 
         sheet::frame_width(
             column![header, sheet::divider(), scrollable(cards).height(Fill).direction(theme::thin_scrollbar()).style(theme::paper_scrollbar)],
@@ -95,20 +107,25 @@ impl Library {
         // The patch's own logo, else its name in its own font (SVG/BMFont: an image) and colour.
         let colour = if p.broken { theme::c().frame_muted } else { accent };
         let title = brand::title(&p.brand, &p.name, colour, 14.0, 150.0);
-        let header = button(
-            container(
-                row![
-                    icons::icon_rotated(icons::CHEVRON_RIGHT, 8.0, 3.5, theme::alpha(ink, 0.8), if is_open { 90.0 } else { 0.0 }),
-                    title,
-                ]
-                .spacing(8)
-                .align_y(Center),
-            )
-            .center_y(Fill),
-        )
+        let mut heading = column![
+            row![
+                icons::icon_rotated(icons::CHEVRON_RIGHT, 8.0, 3.5, theme::alpha(ink, 0.8), if is_open { 90.0 } else { 0.0 }),
+                title,
+            ]
+            .spacing(8)
+            .align_y(Center),
+        ]
+        .spacing(3);
+        // One line under the name, lined up with it; cut with "…" where the card ends.
+        if let Some(d) = p.description.as_deref().filter(|_| !p.broken) {
+            let line = text(knob::fit(d, DESCRIPTION_WIDTH, DESCRIPTION_SIZE)).size(DESCRIPTION_SIZE).font(theme::font::PAPER).color(theme::alpha(ink, 0.6));
+            heading = heading.push(container(line).padding(Padding { left: 16.0, ..Padding::ZERO }));
+        }
+        let height = if p.description.is_some() && !p.broken { 50 } else { 34 };
+        let header = button(container(heading).center_y(Fill))
         .on_press(Message::Toggle(p.folder.clone()))
         .width(Fill)
-        .height(34)
+        .height(height)
         .padding(Padding { left: 11.0, right: 11.0, ..Padding::ZERO })
         .style(bare);
 
@@ -161,6 +178,11 @@ impl Library {
             .into()
     }
 }
+
+/// The description line's text size, and the room it has: the card (the sheet less its 12 px
+/// margins) less the header's padding and the chevron's indent.
+const DESCRIPTION_SIZE: f32 = 11.0;
+const DESCRIPTION_WIDTH: f32 = theme::SIZE_LIBRARY - 24.0 - 22.0 - 16.0;
 
 fn bare(_: &Theme, status: button::Status) -> button::Style {
     button::Style {
