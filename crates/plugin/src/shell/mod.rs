@@ -58,6 +58,7 @@ mod notch;
 mod passive;
 mod pointer_lock;
 mod routing;
+mod series;
 mod press;
 mod session;
 mod settings;
@@ -213,6 +214,8 @@ pub struct Shell {
     /// The chain surface: the block tree, and the modal it zooms into. Owns its own state.
     chain: chain_surface::ChainSurface,
     dock: dock::Dock,
+    /// Live data for the patch surface (`Series`).
+    series: series::SeriesFeed,
     /// The Matrix's add row (the source picked).
     matrix: matrix::Matrix,
     /// A macro or modulator being dragged onto a knob.
@@ -292,6 +295,7 @@ impl Shell {
             surface: viewport::SurfaceId::DEFAULT,
             chain: chain_surface::ChainSurface::default(),
             dock: dock::Dock::new(),
+            series: series::SeriesFeed::new(),
             matrix: matrix::Matrix::default(),
             source_drag: None,
             dropped: None,
@@ -509,7 +513,10 @@ impl Shell {
                     && let Some(surface) = &mut cur.surface
                 {
                     let was = phase::enter(phase::PATCH_RASTER);
-                    surface.update(&cur.patch, values, scale);
+                    self.series.begin_frame();
+                    let feed = std::cell::RefCell::new(&mut self.series);
+                    let series = |name: &str| feed.borrow_mut().get(name, &shared);
+                    surface.update_with(&cur.patch, values, scale, &series);
                     phase::enter(was);
                     let st = surface.stats();
                     rasters = st.rasters;

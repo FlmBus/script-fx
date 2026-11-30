@@ -258,7 +258,10 @@ export type CompOptions = {
 
 declare Macro: {
   -- host-automatable (max 16 per patch); default 0..1 (default: from the first target's param default)
-  new: (id: string, name: string, o: { default: number? }?) -> Macro,
+  -- options: a macro that is a choice of its own and drives nothing (e.g. a Visualizer's Style:
+  -- { "Bloom", "Spectrum" }); the surface reads it (bind = macro: p.options, p.choice). Its travel
+  -- is split evenly, so option k of n sits at default = k / (n - 1).
+  new: (id: string, name: string, o: { default: number?, options: { string }? }?) -> Macro,
 }
 
 declare Chain: {
@@ -464,6 +467,18 @@ declare Meters: {
   LOW_HIT: LevelMeter, LOW_MID_HIT: LevelMeter, HIGH_MID_HIT: LevelMeter, HIGH_HIT: LevelMeter,
 }
 
+-- Live data from the plugin's output, for a component's `series` (read as p.series, a number list;
+-- empty until audio plays):
+--   SPECTRUM  96 bands, 20 Hz → 20 kHz (log-spaced), each 0..1 over 78 dB, tilted +4.5 dB/octave
+--             around 1 kHz so a mix looks about flat; falls slowly, rises at once
+--   WAVEFORM  256 points −1..1 over ~43 ms, starting at a rising zero crossing (a steady tone
+--             stands still)
+--   STEREO    the last 512 frames as pairs: left, right, left, right, … (−1..1); a vectorscope
+--             draws x = (right − left) / √2, y = (left + right) / √2
+declare extern type SeriesSource with
+end
+declare Series: { SPECTRUM: SeriesSource, WAVEFORM: SeriesSource, STEREO: SeriesSource }
+
 -- A font file from the patch folder: .ttf/.otf, .svg (SVG 1.1 `<font>`: glyphs as paths or shapes,
 -- drawn in `currentColor`) or .fnt (BMFont image font + PNG atlas).
 declare extern type Font with
@@ -541,7 +556,7 @@ export type Common = {
   -- as note lengths now (p.display is then the note)
   synced: Param?,
   source: Source?,
-  series: string?,                             -- p.series (number list), e.g. "spectrum"
+  series: SeriesSource?,                       -- p.series (number list): Series.SPECTRUM, WAVEFORM or STEREO
   animated: boolean?,                          -- re-render every frame (p.time)
   soft: number?,                               -- blur the whole component by this radius (cheap: see Component.define)
   theme: any,                                  -- inherited by children as p.theme

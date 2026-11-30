@@ -115,6 +115,12 @@ impl Surface {
     /// Re-renders changed components at `scale` (device pixels per surface unit) and refreshes
     /// the layer images.
     pub fn update(&mut self, patch: &Patch, values: &Values, scale: f32) {
+        self.update_with(patch, values, scale, &|_| None);
+    }
+
+    /// [`update`](Self::update), with the live data components ask for (`series`: a `Series`
+    /// reference like `"series.spectrum"` → its values).
+    pub fn update_with(&mut self, patch: &Patch, values: &Values, scale: f32, series: &dyn Fn(&str) -> Option<Vec<f32>>) {
         let bound = |b: &str| -> Option<Bound> {
             match patch.resolve_source(b).ok()? {
                 Source::Macro(slot) => {
@@ -146,14 +152,13 @@ impl Surface {
                 _ => None,
             }
         };
-        let series = |_: &str| None;
         let inputs = Inputs {
             time: values.time,
             hover: self.hover.as_ref().map(|h| h.id),
             active: self.active,
             bound: &bound,
             meter: &meter,
-            series: &series,
+            series,
         };
         self.ui.update(&inputs, scale);
 

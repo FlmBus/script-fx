@@ -304,6 +304,23 @@ pub struct MacroSpec {
     pub default: Option<f32>,
     #[serde(deserialize_with = "list")]
     pub targets: Vec<MacroTarget>,
+    /// A macro of its own options (`options` in `Macro.new`): it drives nothing, the surface reads
+    /// which option is picked. Its travel is split evenly: option `k` of `n` sits at `k / (n-1)`.
+    #[serde(default, deserialize_with = "list")]
+    pub options: Vec<String>,
+}
+
+impl MacroSpec {
+    /// The option at normalized value `v` (nearest), for a macro with options.
+    pub fn option_at(&self, v: f32) -> Option<usize> {
+        let n = self.options.len();
+        (n > 0).then(|| ((v.clamp(0.0, 1.0) * (n - 1) as f32).round() as usize).min(n - 1))
+    }
+
+    /// Where option `k` sits on the macro's travel.
+    pub fn option_value(&self, k: usize) -> f32 {
+        if self.options.len() < 2 { 0.0 } else { k as f32 / (self.options.len() - 1) as f32 }
+    }
 }
 
 /// One modulation slot (Serum's model, `docs/research/chain-editor.md`): a source (a macro, for
@@ -876,6 +893,9 @@ impl Patch {
     /// Text for a macro at normalized value `v` (see [`macro_display`](Self::macro_display)).
     /// One target: the param's value with this macro at `v` (base + offset). Otherwise percent.
     pub fn macro_text(&self, slot: usize, v: f32) -> String {
+        if let Some(k) = self.macros.get(slot).and_then(|m| m.option_at(v)) {
+            return self.macros[slot].options[k].clone();
+        }
         let Some([t]) = self.macros.get(slot).map(|m| m.targets.as_slice()) else {
             return format!("{:.0}%", v * 100.0);
         };
@@ -927,6 +947,14 @@ impl Patch {
                     values: (0..spec.options.len()).map(|k| spec.option_norm(k)).collect(),
                 })
             }
+            Source::Macro(slot) if self.macros.get(slot).is_some_and(|m| !m.options.is_empty()) => {
+                let m = &self.macros[slot];
+                Some(ChoiceView {
+                    options: m.options.clone(),
+                    current: m.option_at(values.macros[slot]).unwrap_or(0),
+                    values: (0..m.options.len()).map(|k| m.option_value(k)).collect(),
+                })
+            }
             Source::Macro(slot) => {
                 let t = self.macros.get(slot)?.targets.first()?;
                 let (i, m) = self.target_modulation(slot, &t.param)?;
@@ -966,6 +994,11 @@ impl Patch {
     /// Typed text → normalized macro value, the inverse of [`macro_text`](Self::macro_text):
     /// in the driven param's unit if the macro drives exactly one, else percent.
     pub fn macro_from_text(&self, slot: usize, text: &str) -> Option<f32> {
+        let spec = self.macros.get(slot)?;
+        if !spec.options.is_empty() {
+            let k = spec.options.iter().position(|o| o.eq_ignore_ascii_case(text.trim()))?;
+            return Some(spec.option_value(k));
+        }
         let [t] = self.macros.get(slot)?.targets.as_slice() else {
             return Some((parse_number(text)? / 100.0).clamp(0.0, 1.0));
         };
@@ -1040,8 +1073,11 @@ fn resolve_modulations(params: &[ParamSpec], macros: &[MacroSpec]) -> Result<Vec
         if !macro_ids.insert(m.id.as_str()) {
             return Err(invalid(format!("duplicate macro id '{}'", m.id)));
         }
-        if m.targets.is_empty() {
-            return Err(invalid(format!("macro '{}' has no targets", m.id)));
+        match (m.targets.is_empty(), m.options.len()) {
+            (true, 0) => return Err(invalid(format!("macro '{}' has no targets", m.id))),
+            (false, n) if n > 0 => return Err(invalid(format!("macro '{}' has options, so it can't drive params", m.id))),
+            (_, 1) => return Err(invalid(format!("macro '{}' needs at least 2 options", m.id))),
+            _ => {}
         }
         for t in &m.targets {
             let i = params
@@ -1245,6 +1281,26 @@ mod tests {
 
         return Patch.new("T", { chain = chain, macros = { character, drv }, theme = { colors = { accent = "#ff0000" } } })
     "##;
+
+    #[test]
+    fn a_macro_with_options_drives_nothing() {
+        let p = load("return Patch.new('T', { macros = { Macro.new('style', 'Style', { options = { 'Bloom', 'Spectrum', 'Scope', 'Stereo' }, default = 1/3 }) } })").unwrap();
+        assert!(p.macros[0].targets.is_empty());
+        let mut values = Values::default();
+        values.macros[0] = p.macro_default(0);
+        let c = p.choice_view(&Source::Macro(0), &values).unwrap();
+        assert_eq!((c.options[c.current].as_str(), c.values.len()), ("Spectrum", 4));
+        assert_eq!(p.macro_text(0, 0.95), "Stereo");
+        assert_eq!(p.macro_from_text(0, "scope"), Some(2.0 / 3.0));
+        // It can't also drive a knob, and one option isn't a choice.
+        let e = load("local g = Blocks.Gain.new('g', {}) return Patch.new('T', { chain = Chain.new { g }, macros = { Macro.new('m', 'M', { options = { 'A', 'B' } }):drives(g.params.db) } })");
+        assert!(e.err().unwrap().to_string().contains("drives nothing"));
+        let e = load("return Patch.new('T', { macros = { Macro.new('m', 'M', { options = { 'A' } }) } })");
+        assert!(e.err().unwrap().to_string().contains("at least 2 different names"));
+        // A macro without options still has to drive something.
+        let e = load("return Patch.new('T', { macros = { Macro.new('m', 'M') } })");
+        assert!(e.err().unwrap().to_string().contains("drives nothing"));
+    }
 
     #[test]
     fn description_is_one_short_line() {

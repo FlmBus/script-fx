@@ -202,6 +202,12 @@ function Component.define(def)
                               and source.__ref:sub(1, 6) == "meter.") then
       error(string.format("%s.new: 'source' must be a metered block (compressor, rider, transient) or one of Meters (IN, OUT, LOW, LOW_HIT, …)", name), 2)
     end
+    local series = props.series
+    if series ~= nil and not (type(series) == "table" and type(series.__ref) == "string"
+                              and series.__ref:sub(1, 7) == "series.") then
+      error(string.format("%s.new: 'series' must be one of Series (SPECTRUM, WAVEFORM, STEREO), got %s", name,
+        type(series) == "string" and string.format("the string %q", series) or type(series)), 2)
+    end
     return { __component = def, props = props or {} }
   end
   return def

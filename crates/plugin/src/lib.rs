@@ -182,6 +182,8 @@ pub struct Shared {
     /// The output watched in four bands (`dsp::bands`): levels (linear peak) and hit pulses 0..1.
     pub band_levels: [AtomicF32; 4],
     pub band_hits: [AtomicF32; 4],
+    /// The output's last frames, for surfaces' live displays (`Series` in Luau).
+    pub scope: dsp::scope::Scope,
     sample_rate: AtomicF32,
     /// The host's tempo, BPM (for the displays' time axes).
     pub tempo: AtomicF32,
@@ -408,6 +410,8 @@ pub struct FxParams {
 
     /// Host-visible names of the macro slots (empty = "Macro N").
     pub macro_names: [Arc<RwLock<String>>; MACRO_SLOTS],
+    /// A macro's own options (`options` in `Macro.new`), so the host shows "Spectrum", not "33%".
+    pub macro_options: [Arc<RwLock<Vec<String>>>; MACRO_SLOTS],
 
     /// The host's bypass (and the notch's button): the input passes through, delayed by the
     /// chain's latency so it stays aligned; switching crossfades (`BYPASS_FADE_MS`).
@@ -418,6 +422,7 @@ pub struct FxParams {
 impl Default for FxParams {
     fn default() -> Self {
         let macro_names: [Arc<RwLock<String>>; MACRO_SLOTS] = std::array::from_fn(|_| Arc::default());
+        let macro_options: [Arc<RwLock<Vec<String>>>; MACRO_SLOTS] = std::array::from_fn(|_| Arc::default());
         Self {
             patch_name: RwLock::new(String::new()),
             snapshot: RwLock::new(String::new()),
@@ -431,10 +436,20 @@ impl Default for FxParams {
                     max: 1.0,
                 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
-                .with_value_to_string(Arc::new(|v| format!("{:.0}%", v * 100.0)))
+                .with_value_to_string({
+                    let options = macro_options[i].clone();
+                    Arc::new(move |v| {
+                        let options = options.read().unwrap();
+                        match options.len() {
+                            0 | 1 => format!("{:.0}%", v * 100.0),
+                            n => options[((v.clamp(0.0, 1.0) * (n - 1) as f32).round() as usize).min(n - 1)].clone(),
+                        }
+                    })
+                })
                 .with_dynamic_name(macro_names[i].clone()),
             }),
             macro_names,
+            macro_options,
             bypass: BoolParam::new("Bypass", false).make_bypass(),
         }
     }
@@ -470,6 +485,7 @@ impl FxParams {
     pub fn set_macro_names(&self, patch: &Patch) {
         for (i, name) in self.macro_names.iter().enumerate() {
             *name.write().unwrap() = patch.macros.get(i).map(|m| m.name.clone()).unwrap_or_default();
+            *self.macro_options[i].write().unwrap() = patch.macros.get(i).map(|m| m.options.clone()).unwrap_or_default();
         }
     }
 }
@@ -518,6 +534,7 @@ impl Default for ScriptFx {
                 meter_out: AtomicF32::new(0.0),
                 band_levels: std::array::from_fn(|_| AtomicF32::new(0.0)),
                 band_hits: std::array::from_fn(|_| AtomicF32::new(0.0)),
+                scope: dsp::scope::Scope::new(),
                 sample_rate: AtomicF32::new(48_000.0),
                 graph_tx: Mutex::new(graph_tx),
                 garbage_rx: Mutex::new(garbage_rx),
@@ -737,6 +754,7 @@ impl Plugin for ScriptFx {
                 }
             }
             self.bands.process(&frames[..n]);
+            self.shared.scope.write(&frames[..n]);
             let d = decay_per_block(n, self.peak_decay);
             peak_in *= d;
             peak_out *= d;
