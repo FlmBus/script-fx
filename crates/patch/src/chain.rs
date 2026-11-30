@@ -98,6 +98,19 @@ pub enum Side {
     Right,
 }
 
+/// What a `LoudnessMeter` shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoudnessMeasure {
+    /// LUFS over the last 3 s.
+    #[default]
+    ShortTerm,
+    /// LUFS over the last 400 ms.
+    Momentary,
+    /// dBTP: the peak between samples too.
+    TruePeak,
+}
+
 /// Which channels a block acts on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -286,6 +299,12 @@ pub enum BlockKind {
     },
     /// Passive level meter at this point of the chain (peak, like the in/out meters).
     Meter,
+    /// Passive loudness meter at this point of the chain: short-term or momentary LUFS, or the
+    /// true peak (dBTP). Its meter reads −60..0 as 0..1, like the in/out meters.
+    LoudnessMeter {
+        #[serde(default)]
+        measure: LoudnessMeasure,
+    },
     /// Encodes to mid/side, runs `mid` and `side` (each in mono), decodes.
     MidSide {
         #[serde(default)]
@@ -484,6 +503,10 @@ pub enum BlockKind {
         ceiling: ParamRef,
         release: ParamRef,
         lookahead: Option<f32>,
+        /// Watch the peaks between samples (4× oversampled detection): the output's true peak
+        /// stays under the ceiling. Adds a few samples of latency.
+        #[serde(default)]
+        true_peak: bool,
     },
     /// Gate / downward expander (`ratio`, default 20 ≈ gate).
     Gate {
@@ -531,6 +554,14 @@ pub enum BlockKind {
         delay: ParamRef,
         chain: Chain,
     },
+    /// Steers its chain's output to `target` LUFS: a gain before the chain, set from the
+    /// loudness measured *after* it (a closed loop, so a limiter in the chain that takes loudness
+    /// away is made up for). Slow (seconds); holds still in silence; within ±`range` dB.
+    AutoGain {
+        target: ParamRef,
+        range: ParamRef,
+        chain: Chain,
+    },
     /// Every branch gets the full signal; outputs are summed. With `mix` (exactly
     /// two branches) it crossfades instead: 0 % = first branch only, 100 % = second.
     Parallel {
@@ -551,11 +582,12 @@ impl BlockKind {
         match self {
             b if b.is_compressor() => Some(0.0),
             BlockKind::Meter
+            | BlockKind::LoudnessMeter { .. }
             | BlockKind::DynamicEq { .. }
             | BlockKind::Limiter { .. }
             | BlockKind::Gate { .. }
             | BlockKind::DeEsser { .. } => Some(0.0),
-            BlockKind::Rider { .. } | BlockKind::Transient { .. } => Some(0.5),
+            BlockKind::Rider { .. } | BlockKind::Transient { .. } | BlockKind::AutoGain { .. } => Some(0.5),
             _ => None,
         }
     }
@@ -601,7 +633,7 @@ impl BlockKind {
             BlockKind::Parallel { branches, .. } => branches.iter().collect(),
             BlockKind::MidSide { mid, side } => vec![mid, side],
             BlockKind::TransientSplit { attack, sustain, .. } => vec![attack, sustain],
-            BlockKind::Feedback { chain, .. } => vec![chain],
+            BlockKind::Feedback { chain, .. } | BlockKind::AutoGain { chain, .. } => vec![chain],
             BlockKind::LeftRight { left, right } => vec![left, right],
             BlockKind::Delay { feedback_chain, .. } => vec![feedback_chain],
             _ => Vec::new(),
@@ -624,7 +656,7 @@ impl BlockKind {
             BlockKind::Parallel { branches, .. } => branches.iter_mut().collect(),
             BlockKind::MidSide { mid, side } => vec![mid, side],
             BlockKind::TransientSplit { attack, sustain, .. } => vec![attack, sustain],
-            BlockKind::Feedback { chain, .. } => vec![chain],
+            BlockKind::Feedback { chain, .. } | BlockKind::AutoGain { chain, .. } => vec![chain],
             BlockKind::LeftRight { left, right } => vec![left, right],
             BlockKind::Delay { feedback_chain, .. } => vec![feedback_chain],
             _ => Vec::new(),

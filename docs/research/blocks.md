@@ -93,6 +93,10 @@ true; P2 = expected by producers; P3 = nice to have.
   2026-11-21.**
 - **P2 · True-peak limiting** (inter-sample peaks, oversampled detection) on `Limiter`; loudness
   metering (LUFS short-term/integrated, correlation) as meter blocks for the analysis and the UI.
+  **Built 2026-11-30:** `Limiter` `true_peak` (4× oversampled detection, 64-tap interpolator),
+  `LoudnessMeter` (short-term / momentary LUFS, true peak; `dsp/src/loudness.rs`, checked against
+  libebur128), and the `AutoGain` container (steers its chain's output to a LUFS target). Still
+  open: integrated loudness and correlation meters.
 - **P2 · Upward compression / expansion** (bring quiet parts up): a mode or a negative-ratio
   range on the compressor.
 - **P3 · Envelope-follower block output** (a block's detector as a modulation source); partly

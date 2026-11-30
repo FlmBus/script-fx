@@ -364,9 +364,66 @@ fn reverb_ducks_while_the_input_plays() {
     assert!(drop > 6.0, "Duck pulls the reverb down by only {drop:.1} dB");
 }
 
+// ---------------------------------------------------------------- Master
+
+/// Programme-like material: a kick every half second, a noisy snare between, a chord, at about
+/// `db` dBFS RMS; a little different left and right.
+fn music(db: f32, secs: f32) -> Vec<Frame> {
+    let mut s: u32 = 0x2468_ace1;
+    let mut rnd = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        s as f32 / u32::MAX as f32 * 2.0 - 1.0
+    };
+    let raw: Vec<Frame> = (0..(secs * SR) as usize)
+        .map(|i| {
+            let t = i as f32 / SR;
+            let beat = t % 0.5;
+            let kick = (std::f32::consts::TAU * (50.0 + 120.0 * (-beat * 40.0).exp()) * beat).sin() * (-beat * 9.0).exp();
+            let sn = (t + 0.25) % 0.5;
+            let snare = rnd() * (-sn * 22.0).exp() * 0.5;
+            let chord = |d: f32| [220.0f32, 277.18, 329.63].iter().map(|f| 0.08 * (2.0 * ((f * d * t) % 1.0) - 1.0)).sum::<f32>();
+            [kick + snare * 0.9 + chord(1.0), kick + snare * 1.1 + chord(1.004)]
+        })
+        .collect();
+    let rms = (raw.iter().map(|f| (f[0] * f[0] + f[1] * f[1]) * 0.5).sum::<f32>() / raw.len() as f32).sqrt();
+    let g = 10f32.powf(db / 20.0) / rms;
+    raw.into_iter().map(|f| [f[0] * g, f[1] * g]).collect()
+}
+
+/// libebur128: integrated LUFS of the last `secs`, and the true peak (dBTP) of all of `x`.
+fn ebu(x: &[Frame], secs: f32) -> (f64, f64) {
+    let read = |x: &[Frame]| {
+        let mut e = ebur128::EbuR128::new(2, SR as u32, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK).unwrap();
+        let flat: Vec<f32> = x.iter().flat_map(|f| *f).collect();
+        e.add_frames_f32(&flat).unwrap();
+        e
+    };
+    let tail = read(&x[x.len() - (secs * SR) as usize..]);
+    let all = read(x);
+    (tail.loudness_global().unwrap(), 20.0 * all.true_peak(0).unwrap().max(all.true_peak(1).unwrap()).log10())
+}
+
+#[test]
+fn master_lands_every_style_on_its_target_under_its_ceiling() {
+    let p = load("master");
+    let x = music(-24.0, 12.0);
+    for snap in &p.snapshots {
+        let set: Vec<(&str, f32)> = snap.macros.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let m = macros(&p, &set);
+        let target = -20.0 + 14.0 * m[p.macro_index("loudness").unwrap()] as f64;
+        let ceiling = -3.0 + 2.9 * m[p.macro_index("ceiling").unwrap()] as f64;
+        let y = run(&p, &set, &x);
+        let (lufs, tp) = ebu(&y, 5.0);
+        assert!((lufs - target).abs() <= 1.0, "{}: {lufs:.2} LUFS for a target of {target:.1}", snap.name);
+        assert!(tp <= ceiling + 0.05, "{}: true peak {tp:.2} dBTP over the {ceiling:.2} ceiling", snap.name);
+    }
+}
+
 #[test]
 fn every_factory_snapshot_loads_and_differs_from_init() {
-    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "room-plate-spring"] {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "room-plate-spring", "master"] {
         let p = load(name);
         assert!(p.snapshots.len() >= 3, "{name}: {} snapshots", p.snapshots.len());
         let x = noise(-14.0, 0.5);
@@ -394,7 +451,7 @@ fn every_factory_snapshot_loads_and_differs_from_init() {
 
 #[test]
 fn every_factory_patch_is_quiet_on_silence_and_finite_on_noise() {
-    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "room-plate-spring", "visualizer"] {
+    for name in ["air", "bleed-gate", "tamer", "bus-glue", "vocal-chain", "throw-delay", "tape-machine", "room-plate-spring", "master", "visualizer"] {
         let p = load(name);
         let y = run(&p, &[], &vec![[0.0; 2]; 4800]);
         assert!(y.iter().all(|f| f[0].abs() < 1e-6 && f[1].abs() < 1e-6), "{name}: noise out of silence");

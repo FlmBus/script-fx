@@ -14,13 +14,17 @@ use crate::{Biquad, Ctx, EqShape, Frame, P, coef, db_to_gain, gain_to_db};
 
 pub(super) fn build(kind: &BlockKind, a: &Args, meter: &mut usize) -> Box<dyn Fx> {
     match kind {
-        BlockKind::Limiter { ceiling, release, lookahead } => {
+        BlockKind::Limiter { ceiling, release, lookahead, true_peak } => {
             let la = (lookahead.unwrap_or(1.5).clamp(0.0, 20.0) * 0.001 * a.sr).round() as usize;
+            // True peak: the detector sees each sample this much later (the interpolator's centre).
+            let tp = if *true_peak { crate::loudness::TRUE_PEAK_DELAY } else { 0 };
             Box::new(Limiter {
                 ceiling: a.p(ceiling),
                 release: a.p(release),
                 la,
-                lines: [Line::new(la + 1), Line::new(la + 1)],
+                tp_delay: tp,
+                true_peak: true_peak.then(crate::loudness::TruePeak::new),
+                lines: [Line::new(la + tp + 1), Line::new(la + tp + 1)],
                 min: MinWindow::new(la + 1),
                 avg: vec![1.0; la.max(1)],
                 avg_pos: 0,
@@ -368,6 +372,10 @@ impl MinWindow {
     }
 }
 
+/// True-peak mode aims this much under the ceiling (−0.25 dB): true-peak meters differ by a few
+/// tenths in how they interpolate.
+const TRUE_PEAK_MARGIN: f32 = 0.971_628;
+
 /// Gain = the sliding minimum of the needed gain over the lookahead, released
 /// slowly, then averaged over the lookahead: it reaches every peak's gain exactly
 /// when that (delayed) peak arrives, so nothing overshoots the ceiling.
@@ -375,6 +383,9 @@ struct Limiter {
     ceiling: P,
     release: P,
     la: usize,
+    /// True-peak mode: the oversampled detector, and how far behind the input it reports.
+    true_peak: Option<crate::loudness::TruePeak>,
+    tp_delay: usize,
     lines: [Line; 2],
     min: MinWindow,
     avg: Vec<f32>,
@@ -386,15 +397,22 @@ struct Limiter {
 
 impl Fx for Limiter {
     fn latency(&self) -> usize {
-        self.la
+        self.la + self.tp_delay
     }
 
     fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
         let ceil = db_to_gain(self.ceiling.update(ctx).min(0.0));
+        // True peak: aim a hair under, so meters with other interpolators agree it's under.
+        let target = if self.true_peak.is_some() { ceil * TRUE_PEAK_MARGIN } else { ceil };
         let rel = coef(self.release.update(ctx).max(1.0), ctx.sr);
         let mut g3 = 1.0;
+        let delay = self.la + self.tp_delay;
         for f in frames {
-            let peak = f[0].abs().max(f[1].abs());
+            let peak = match &mut self.true_peak {
+                Some(tp) => tp.push(*f),
+                None => f[0].abs().max(f[1].abs()),
+            };
+            let ceil = target;
             let need = if peak > ceil { ceil / peak } else { 1.0 };
             let wmin = self.min.push(need);
             self.g2 = if wmin < self.g2 { wmin } else { wmin + (self.g2 - wmin) * rel };
@@ -409,7 +427,7 @@ impl Fx for Limiter {
             for (x, line) in f.iter_mut().zip(&mut self.lines) {
                 line.push(*x);
                 // Float rounding in the average: never let a sample through above the ceiling.
-                *x = (line.at(self.la) * g3).clamp(-ceil, ceil);
+                *x = (line.at(delay) * g3).clamp(-ceil, ceil);
             }
         }
         // Re-sum once per call so the running sum can't drift (cheap: ≤ 20 ms of values).

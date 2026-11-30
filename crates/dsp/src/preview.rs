@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn limiter_reduces_above_its_ceiling() {
-        let kind = BlockKind::Limiter { ceiling: r(0), release: r(1), lookahead: None };
+        let kind = BlockKind::Limiter { ceiling: r(0), release: r(1), lookahead: None, true_peak: false };
         let v = |p: &ParamRef| [-1.0, 80.0][p.0];
         assert_eq!(dynamics(&kind, &v, -10.0), Some(0.0));
         assert_eq!(dynamics(&kind, &v, 2.0), Some(3.0));

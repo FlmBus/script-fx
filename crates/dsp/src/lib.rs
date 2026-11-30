@@ -18,6 +18,7 @@ pub use fx::distortion::TAPE_SPEEDS;
 pub use fx::utility::NOISE_OFF_DB;
 mod linear;
 pub mod bands;
+pub mod loudness;
 pub mod scope;
 pub mod modulators;
 mod oversample;
@@ -433,6 +434,85 @@ struct Feedback {
     extra: f32,
 }
 
+/// A passive loudness meter (`LoudnessMeter`): short-term or momentary LUFS, or the true peak
+/// (held like the peak meters, falling [`PEAK_DECAY_MS`]). The meter reads −60..0 as 0..1.
+struct LoudnessMeter {
+    measure: patch::chain::LoudnessMeasure,
+    loud: loudness::Loudness,
+    tp: loudness::TruePeak,
+    peak: f32,
+    meter: usize,
+}
+
+impl LoudnessMeter {
+    fn process(&mut self, frames: &[Frame], ctx: &Ctx, sr: f32) {
+        use patch::chain::LoudnessMeasure as M;
+        let db = match self.measure {
+            M::ShortTerm | M::Momentary => {
+                frames.iter().for_each(|f| self.loud.push(*f));
+                if self.measure == M::ShortTerm { self.loud.short_term() } else { self.loud.momentary() }
+            }
+            M::TruePeak => {
+                let d = 0.25f32.powf((sr * PEAK_DECAY_MS * 0.001).recip());
+                for f in frames {
+                    self.peak = (self.peak * d).max(self.tp.push(*f));
+                }
+                gain_to_db(self.peak)
+            }
+        };
+        let level = if db.is_finite() { ((db + 60.0) / 60.0).clamp(0.0, 1.0) } else { 0.0 };
+        ctx.meters[self.meter].store(level, Ordering::Relaxed);
+    }
+}
+
+/// `AutoGain`: a gain before its chain, steered by the momentary loudness after it towards the
+/// target. An integrator: the gain moves by the error over [`AUTO_GAIN_TAU_S`], at most
+/// [`AUTO_GAIN_RATE_DB_S`]; it holds while the output is silent or far below the target (a pause
+/// mustn't be pumped up). The gain ramps across each block, so it never steps.
+struct AutoGain {
+    target: P,
+    range: P,
+    chain: Vec<Node>,
+    chain_latency: usize,
+    loud: loudness::Loudness,
+    /// Where the gain is heading, and what the last block ended on, dB.
+    gain_db: f32,
+    applied_db: f32,
+    meter: usize,
+}
+
+const AUTO_GAIN_TAU_S: f32 = 1.5;
+const AUTO_GAIN_RATE_DB_S: f32 = 6.0;
+/// Hold when the output is this far below the target (a pause, a fade), LU.
+const AUTO_GAIN_GATE_LU: f32 = 40.0;
+
+impl AutoGain {
+    fn process(&mut self, frames: &mut [Frame], ctx: &Ctx) {
+        let n = frames.len();
+        if n == 0 {
+            return;
+        }
+        let target = self.target.update(ctx);
+        let range = self.range.update(ctx).max(0.0);
+        let (from, to) = (db_to_gain(self.applied_db), db_to_gain(self.gain_db.clamp(-range, range)));
+        for (i, f) in frames.iter_mut().enumerate() {
+            let g = from + (to - from) * (i + 1) as f32 / n as f32;
+            f[0] *= g;
+            f[1] *= g;
+        }
+        self.applied_db = self.gain_db.clamp(-range, range);
+        process_nodes(&mut self.chain, frames, ctx);
+        frames.iter().for_each(|f| self.loud.push(*f));
+        let now = self.loud.momentary();
+        if now.is_finite() && now > loudness::SILENCE_LUFS && now > target - AUTO_GAIN_GATE_LU {
+            let dt = n as f32 / ctx.sr;
+            let step = ((target - now) * dt / AUTO_GAIN_TAU_S).clamp(-AUTO_GAIN_RATE_DB_S * dt, AUTO_GAIN_RATE_DB_S * dt);
+            self.gain_db = (self.gain_db + step).clamp(-range, range);
+        }
+        ctx.meters[self.meter].store((self.applied_db / 24.0 * 0.5 + 0.5).clamp(0.0, 1.0), Ordering::Relaxed);
+    }
+}
+
 /// Longest `Feedback` loop, ms.
 const FEEDBACK_MAX_MS: f32 = 1000.0;
 
@@ -538,6 +618,8 @@ pub(crate) enum Node {
     Invert { sign: [f32; 2] },
     DcBlock { x1: [f32; 2], y1: [f32; 2] },
     Meter { peak: f32, meter: usize },
+    LoudnessMeter(Box<LoudnessMeter>),
+    AutoGain(Box<AutoGain>),
     Split2(Box<Split2>),
     TransientSplit(Box<TransientSplit>),
     Feedback(Box<Feedback>),
@@ -701,6 +783,28 @@ fn build_kind(kind: &BlockKind, params: &[ParamSpec], sr: f32, max_frames: usize
         },
         BlockKind::DcBlock => Node::DcBlock { x1: [0.0; 2], y1: [0.0; 2] },
         BlockKind::Meter => Node::Meter { peak: 0.0, meter: next_meter(meter) },
+        BlockKind::LoudnessMeter { measure } => Node::LoudnessMeter(Box::new(LoudnessMeter {
+            measure: *measure,
+            loud: loudness::Loudness::new(sr),
+            tp: loudness::TruePeak::new(),
+            peak: 0.0,
+            meter: next_meter(meter),
+        })),
+        BlockKind::AutoGain { target, range, chain } => {
+            // Its own meter first (validation counts the block before its chain).
+            let m = next_meter(meter);
+            let chain = build_nodes(&chain.0, params, sr, max_frames, meter);
+            Node::AutoGain(Box::new(AutoGain {
+                target: p(target),
+                range: p(range),
+                chain_latency: chain_latency(&chain),
+                chain,
+                loud: loudness::Loudness::new(sr),
+                gain_db: 0.0,
+                applied_db: 0.0,
+                meter: m,
+            }))
+        }
         BlockKind::MidSide { .. } | BlockKind::LeftRight { .. } => {
             let mode = if matches!(kind, BlockKind::MidSide { .. }) { SplitMode::MidSide } else { SplitMode::LeftRight };
             let built = chains(&kind.sub_chains(), meter);
@@ -824,6 +928,7 @@ impl Node {
             Node::Split2(s) => s.latency,
             Node::TransientSplit(s) => s.latency,
             Node::Feedback(f) => f.chain_latency,
+            Node::AutoGain(a) => a.chain_latency,
             Node::Keyed(k) => k.key_latency + k.fx.latency(),
             Node::Tapped(t) => t.node.latency(),
             Node::Fx(f) => f.latency(),
@@ -908,6 +1013,8 @@ impl Node {
             Node::Split2(s) => s.process(frames, ctx),
             Node::TransientSplit(s) => s.process(frames, ctx),
             Node::Feedback(f) => f.process(frames, ctx),
+            Node::AutoGain(a) => a.process(frames, ctx),
+            Node::LoudnessMeter(m) => m.process(frames, ctx, sr),
             Node::Keyed(k) => k.process(frames, ctx),
             Node::Tapped(t) => {
                 if t.rec.on(ctx.tap) {
