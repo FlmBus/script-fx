@@ -185,6 +185,15 @@ pub trait Plugin: Default + Send + 'static {
         Box::new(|_| ())
     }
 
+    /// PATCH(scriptfx): a task to run (on the main thread, through
+    /// [`task_executor()`][Self::task_executor()]) after the host restored the plugin's state, with
+    /// or without an editor. The CLAP and VST3 wrappers don't reactivate the plugin after a state
+    /// load (the audio thread owns it), so this is where a plugin rebuilds what its persisted
+    /// fields describe. `None` (the default): nothing runs.
+    fn state_restored_task() -> Option<Self::BackgroundTask> {
+        None
+    }
+
     /// The plugin's parameters. The host will update the parameter values before calling
     /// `process()`. These string parameter IDs parameters should never change as they are used to
     /// distinguish between parameters.

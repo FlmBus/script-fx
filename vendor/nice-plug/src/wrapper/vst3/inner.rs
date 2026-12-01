@@ -702,6 +702,11 @@ impl<P: Vst3Plugin> MainThreadExecutor<Task<P>> for WrapperInner<P> {
             Task::StateChanged => {
                 use nice_plug_core::editor::EditorHandle;
 
+                // PATCH(scriptfx): let the plugin rebuild from the restored state before the
+                // editor hears about it (PATCHES.md, patch 4).
+                if let Some(task) = P::state_restored_task() {
+                    (self.task_executor.lock())(task);
+                }
                 if let Some(editor_window) = self.editor_window.borrow().as_ref() {
                     editor_window.get().handle.state_changed();
                 }

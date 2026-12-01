@@ -204,6 +204,41 @@ struct Live {
     mod_phase: Atomics,
 }
 
+/// Work the wrapper runs for us on the main thread (`Plugin::task_executor`).
+pub enum Task {
+    /// The host restored our state (project load, preset): see [`rebuild_from_state`].
+    StateRestored,
+}
+
+/// The host restored the plugin's state. CLAP and VST3 hosts may do that after `activate()` (Reaper
+/// does when it opens a project), and nice-plug doesn't reactivate the plugin then, so the graph
+/// `activate()` built from the still-empty state kept playing: passthrough until the editor opened
+/// and loaded the patch itself (2026-12-01). Builds the restored patch's graph here, editor or
+/// not. Before activation there's nothing to do: `activate()` builds from the restored state.
+fn rebuild_from_state(params: &FxParams, shared: &Shared) {
+    shared.state_restores.fetch_add(1, Ordering::Relaxed);
+    if !shared.active.load(Ordering::Relaxed) {
+        return;
+    }
+    let name = params.patch_name.read().unwrap().clone();
+    if name.is_empty() {
+        let empty = Patch::empty();
+        shared.publish(&empty, &[]);
+        params.set_macro_names(&empty);
+        nice_log!("state restored: no patch (passthrough)");
+        return;
+    }
+    match Patch::load(patches_root().join(&name)) {
+        Ok(mut p) => {
+            params.apply_mod_settings(&mut p);
+            shared.publish(&p, &params.free_values(&p));
+            params.set_macro_names(&p);
+            nice_log!("state restored: loaded patch '{name}'");
+        }
+        Err(e) => nice_log!("state restored: patch '{name}' failed to load: {e}"),
+    }
+}
+
 /// State shared between audio thread, editor and `activate()`.
 pub struct Shared {
     pub meter_in: AtomicF32,
@@ -236,6 +271,9 @@ pub struct Shared {
     /// Between `activate` and `deactivate`: the host runs this instance (instances made only to
     /// scan the plugin never are, and aren't worth recording).
     active: AtomicBool,
+    /// Bumped whenever the host restored the plugin's state (`rebuild_from_state`), so an open
+    /// editor reloads its patch from the restored fields too.
+    pub state_restores: std::sync::atomic::AtomicU64,
     /// Set while this instance records in a multi-track Listen (as leader or follower). Only the
     /// audio thread's `try_lock` meets the UI thread here, and the UI only writes it while idle.
     window: Mutex<Option<Arc<Window>>>,
@@ -755,6 +793,7 @@ impl Default for ScriptFx {
                 track: params.track.clone(),
                 editor_state: editor_state.clone(),
                 active: AtomicBool::new(false),
+                state_restores: std::sync::atomic::AtomicU64::new(0),
                 window: Mutex::new(None),
                 chain: Mutex::new(None),
                 listen_multi: AtomicBool::new(false),
@@ -794,7 +833,18 @@ impl Plugin for ScriptFx {
 
     type Editor = nice_plug_iced::IcedEditor;
     type SysExMessage = ();
-    type BackgroundTask = ();
+    type BackgroundTask = Task;
+
+    fn state_restored_task() -> Option<Task> {
+        Some(Task::StateRestored)
+    }
+
+    fn task_executor(&mut self) -> TaskExecutor<Self> {
+        let (params, shared) = (self.params.clone(), self.shared.clone());
+        Box::new(move |task| match task {
+            Task::StateRestored => rebuild_from_state(&params, &shared),
+        })
+    }
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
