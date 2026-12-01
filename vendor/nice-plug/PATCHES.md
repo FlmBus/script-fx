@@ -38,3 +38,16 @@ Worth upstreaming. Whether a host re-reads names is host-specific: test per DAW.
   process`), so a log shows whether the host ran us afterwards.
 - Untested in Reaper so far: if the bypass button still can't turn bypass off, the log line plus
   the audio heartbeat say whether Reaper ignores `request_process` too.
+
+## 4. Tell the plugin when the host restored its state (`nice-plug-core` `Plugin::state_restored_task`, `src/wrapper/clap/wrapper.rs`, `src/wrapper/vst3/inner.rs`)
+
+- nih-plug reactivated the plugin after a state load; nice-plug's CLAP and VST3 wrappers don't (the
+  audio thread owns the plugin behind a `TryLock`), they only tell an open editor
+  (`Task::StateChanged`). A host that restores state *after* activating, as Reaper does when it
+  opens a project, left ScriptFX playing the graph `activate()` built from the empty state:
+  passthrough until the editor was opened and loaded the patch itself (2026-12-01).
+- New `Plugin::state_restored_task()` (default `None`): when the wrappers handle
+  `Task::StateChanged` on the main thread, they first run that task through the plugin's
+  `task_executor`, editor or not. ScriptFX rebuilds its graph from the restored fields there
+  (`rebuild_from_state` in `crates/plugin/src/lib.rs`).
+- The standalone wrapper still reactivates the plugin after a state load, so it doesn't run the task.

@@ -164,6 +164,9 @@ pub struct Shell {
     ctx: IcedNiceContext,
     session: Session,
     restored: bool,
+    /// `Shared::state_restores` as this editor last saw it: a change means the host restored
+    /// the plugin's state while the editor was open, so the session reloads from it.
+    seen_restores: u64,
     library: library::Library,
     chat: chat::Chat,
     empty: empty::Empty,
@@ -264,6 +267,7 @@ impl Shell {
             ctx,
             session: Session::new(),
             restored: false,
+            seen_restores: 0,
             library: library::Library::new(),
             chat: chat::Chat::new(),
             empty: empty::Empty::default(),
@@ -392,6 +396,18 @@ impl Shell {
                 if let Some(info) = self.ctx.new_track_info() {
                     nice_plug::nice_log!("track: {:?} from the host", info.name());
                 }
+                let restores = shared.state_restores.load(std::sync::atomic::Ordering::Relaxed);
+                if self.restored && restores != self.seen_restores && !self.passive {
+                    // The host restored our state (a preset, an undo) with the editor open: the
+                    // audio already plays it (`rebuild_from_state`); show it here too.
+                    if params.patch_name.read().unwrap().is_empty() {
+                        self.session.unload(ctx, &params, &shared);
+                    } else {
+                        self.session.restore(ctx, &params, &shared);
+                    }
+                    self.reveal_current();
+                }
+                self.seen_restores = restores;
                 if !self.restored {
                     self.restored = true;
                     // Dev aid: SCRIPTFX_DEV_PASSIVE=1 opens in passive mode (off-screen checks).

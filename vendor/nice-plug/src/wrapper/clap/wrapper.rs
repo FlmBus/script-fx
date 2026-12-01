@@ -421,6 +421,11 @@ impl<P: ClapPlugin> MainThreadExecutor<Task<P>> for Wrapper<P> {
                 }
             }
             Task::StateChanged => {
+                // PATCH(scriptfx): let the plugin rebuild from the restored state before the
+                // editor hears about it (PATCHES.md, patch 4).
+                if let Some(task) = P::state_restored_task() {
+                    (self.task_executor.lock())(task);
+                }
                 #[cfg(feature = "editor")]
                 {
                     use nice_plug_core::editor::EditorHandle;
