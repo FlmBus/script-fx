@@ -50,3 +50,23 @@ The resulting ConfigureNotify resizes iced and tells the host (`HostCallbacks::r
 - `EventLoop::new` now starts the timer (`PresentState::start_frame_timer`), unless
   `BASEVIEW_X11_PRESENT=1` asks for the Present path. A flag keeps it to one timer per window, so a
   later `MapNotify` (or the Present fallback) doesn't add a second one and double the frame rate.
+
+## 5. macOS: the display link never pauses, the timers run in every run-loop mode (`src/platform/macos/view.rs`, `timer.rs`, `src/frame_signals.rs`)
+
+- Upstream's macOS view starts its `CADisplayLink` paused and resumes it only when someone asks
+  for a redraw (`WindowContext::request_redraw`, the waker, a damaged rect), pausing it again
+  after every frame. iced_baseview never asks: it expects `draw` to be called steadily (on X11
+  that's patch 1's timer). So the editor drew only when iced_baseview's poll timer fired, every
+  250 ms (`shell/mod.rs`). Found on a Mac mini M4 (macOS 26, 2026-11-30): exactly 4.0 fps in every
+  render-check run, standalone and in Studio One, each frame ~1 ms of work and ~249 ms of waiting;
+  input waited for the next of those ticks too. The same shape as patch 4 on Linux.
+- The display link now starts unpaused when the view is made and `trigger_frame` keeps it
+  running. A display-link frame with nothing to do is cheap (iced_baseview skips the draw when no
+  message, event or redraw is pending); the shell's frame clock still decides the frame rate and
+  the idle throttle (`shell/quality.rs`).
+- `NSTimer::scheduledTimer…` only runs in the run loop's default mode, so iced_baseview's poll
+  timer stopped whenever the host's run loop was in another mode (mouse tracking, menus,
+  modals). Timers are now added to the common modes as well, like the display link already was.
+- `baseview::frame_signals::count()`: display-link callbacks so far (0 on other platforms). The
+  diagnostics log prints it per 5 s window (`refresh signals N/s`): far below the display's
+  refresh rate means the refresh signal isn't reaching the editor.

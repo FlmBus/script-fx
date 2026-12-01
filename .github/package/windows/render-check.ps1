@@ -34,7 +34,8 @@ $runs = @(
                                           SCRIPTFX_DIAG_NO_MSAA = "1" } },
   @{ name = "backend-dx12";      env = @{ WGPU_BACKEND = "dx12" } },
   @{ name = "backend-vulkan";    env = @{ WGPU_BACKEND = "vulkan" } },
-  @{ name = "present-immediate"; env = @{ ICED_PRESENT_MODE = "immediate" } }
+  @{ name = "present-immediate"; env = @{ ICED_PRESENT_MODE = "immediate" } },
+  @{ name = "gpu-sync";          env = @{ SCRIPTFX_DIAG_GPU_SYNC = "1"; SCRIPTFX_DIAG_FRAMES = "all" } }
 )
 
 foreach ($run in $runs) {

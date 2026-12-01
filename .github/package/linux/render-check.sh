@@ -37,6 +37,7 @@ run bare SCRIPTFX_DIAG_STILL=1 SCRIPTFX_DIAG_NO_PATCH_LAYERS=1 SCRIPTFX_DIAG_NO_
 run backend-vulkan WGPU_BACKEND=vulkan
 run backend-gl WGPU_BACKEND=gl
 run present-immediate ICED_PRESENT_MODE=immediate
+run gpu-sync SCRIPTFX_DIAG_GPU_SYNC=1 SCRIPTFX_DIAG_FRAMES=all
 
 echo
 echo "Done. The logs are in $logs — now run collect-report.sh."

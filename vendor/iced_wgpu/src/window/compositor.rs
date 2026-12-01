@@ -314,6 +314,16 @@ pub fn present(
                 viewport,
             );
 
+            // PATCH(scriptfx): diagnostics switch, wait for the GPU to finish this frame.
+            if crate::frame_stats::gpu_sync() {
+                let start = std::time::Instant::now();
+                let _ = renderer.engine.device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(_submission),
+                    timeout: Some(std::time::Duration::from_secs(5)),
+                });
+                crate::frame_stats::gpu_waited(start.elapsed().as_nanos() as u64);
+            }
+
             // Present the frame
             on_pre_present();
             frame.present();

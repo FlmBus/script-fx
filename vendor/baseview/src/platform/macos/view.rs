@@ -151,7 +151,13 @@ impl BaseviewView {
             view.view.registerForDraggedTypes(&NSArray::from_slice(&[ns_filenames_pboard_type]));
 
             let display_link = view.view.setup_display_link();
-            display_link.setPaused(true);
+            // PATCH(scriptfx): the display link runs from the start and never pauses (patch 5 in
+            // PATCHES.md). Upstream starts it paused and only resumes it when a redraw is
+            // requested, which iced_baseview never does: it relies on a steady frame callback,
+            // as on X11 and Windows. The editor then drew only on iced_baseview's poll timer,
+            // every 250 ms (Mac mini M4, 2026-11-30: 4 fps in every run, ~1 ms of work each).
+            display_link.setPaused(false);
+            view.display_link_started.set(true);
             let Ok(()) = view.display_link.set(display_link) else { unreachable!() };
 
             let notifier_view = Weak::new(view.view);
@@ -292,7 +298,10 @@ impl BaseviewView {
             warn!("Error while drawing: {}", e);
             Self::close(this, false);
         } else {
-            this.set_next_frame_needed(this.state.redraw_requested.take())
+            // PATCH(scriptfx): keep the display link running (see `create`). Upstream:
+            // `this.set_next_frame_needed(this.state.redraw_requested.take())`.
+            this.state.redraw_requested.set(false);
+            this.set_next_frame_needed(true)
         }
     }
 
@@ -436,6 +445,7 @@ impl ViewImpl for BaseviewView {
     }
 
     fn display_link_fired(this: ViewRef<Self>, _sender: &CADisplayLink) {
+        crate::frame_signals::note(); // PATCH(scriptfx)
         Self::trigger_frame(this);
     }
 

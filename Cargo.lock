@@ -4417,6 +4417,7 @@ name = "scriptfx"
 version = "0.1.0"
 dependencies = [
  "analysis",
+ "baseview",
  "dark-light",
  "dirs",
  "dsp",

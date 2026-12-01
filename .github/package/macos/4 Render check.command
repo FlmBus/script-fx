@@ -44,6 +44,9 @@ run bare SCRIPTFX_DIAG_STILL=1 SCRIPTFX_DIAG_NO_PATCH_LAYERS=1 SCRIPTFX_DIAG_NO_
     SCRIPTFX_DIAG_NO_POSTFX=1 SCRIPTFX_DIAG_NO_MSAA=1
 # 8. Present without waiting for the display, in case the swap is what blocks.
 run present-immediate ICED_PRESENT_MODE=immediate
+# 9. Wait for the GPU to finish every frame and log how long ("gpu wait"): Apple GPUs report no
+#    timestamps ("gpu n/a"), so this is how we see whether frames pile up on the GPU.
+run gpu-sync SCRIPTFX_DIAG_GPU_SYNC=1 SCRIPTFX_DIAG_FRAMES=all
 
 echo
 echo "Done. The logs are in ~/Library/Logs/ScriptFX/ — now run \"3 Collect report\"."
