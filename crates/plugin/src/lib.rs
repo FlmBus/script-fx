@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use dsp::{Atomics, Frame, Graph, ModAtomics, SUB_BLOCK};
@@ -18,6 +18,7 @@ mod assistant;
 mod captures;
 pub mod diag;
 mod dialog;
+mod instances;
 mod listen;
 mod shell;
 mod snapshots;
@@ -29,9 +30,11 @@ pub const LISTEN_IDLE: u8 = 0;
 pub const LISTEN_ARMED: u8 = 1;
 pub const LISTEN_RECORDING: u8 = 2;
 pub const LISTEN_DONE: u8 = 3;
+/// Recording for another instance's multi-track Listen (see [`Window`]); that instance collects it.
+pub const LISTEN_FOLLOWING: u8 = 4;
 const ARM_THRESHOLD: f32 = 0.003_16; // -50 dBFS
 /// Blocks quieter than this aren't recorded (skips gaps between takes/sections).
-const SIGNAL_THRESHOLD: f32 = 0.001; // -60 dBFS
+pub const SIGNAL_THRESHOLD: f32 = 0.001; // -60 dBFS
 pub const MAX_CAPTURE_SECONDS: f32 = 30.0;
 
 /// Pre-allocated capture of the chain's input and output.
@@ -40,6 +43,32 @@ pub struct CaptureBuf {
     pub output: Vec<Frame>,
     pub len: usize,
     pub target: usize,
+    /// The host's transport position (samples) at the first recorded frame, if it was playing:
+    /// a multi-track Listen lines its tracks up by it.
+    pub start_pos: Option<i64>,
+}
+
+/// The common window of a multi-track Listen. The instance that started it (the leader) opens it
+/// when its own signal starts and closes it when its recording ends; every other instance
+/// (follower) records while it is open, signal or not (a quiet track records silence, it doesn't
+/// hold anything up). No silence is skipped in a multi-track Listen, so the tracks stay in step.
+#[derive(Default)]
+pub struct Window {
+    pub recording: AtomicBool,
+    pub done: AtomicBool,
+}
+
+/// The track this instance sits on: what the host said last (kept with the project, so it's
+/// known before the host says it again, and in hosts that stop saying it) and the user's own name
+/// for it, which wins (hosts or bridges that never send one).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TrackLabel {
+    #[serde(default)]
+    pub host_name: String,
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub name: String,
 }
 
 /// Editor window size (logical px), fixed.
@@ -200,6 +229,35 @@ pub struct Shared {
     pub assistant: Mutex<assistant::Assistant>,
     /// The open block modal's live data; every graph records into these (they outlive rebuilds).
     pub taps: Arc<dsp::Taps>,
+    /// The track's name and colour; the same `Arc` as `FxParams::track` (saved with the project).
+    pub track: Arc<RwLock<TrackLabel>>,
+    /// Where the host's track info arrives, window open or not.
+    editor_state: Arc<IcedEditorState>,
+    /// Between `activate` and `deactivate`: the host runs this instance (instances made only to
+    /// scan the plugin never are, and aren't worth recording).
+    active: AtomicBool,
+    /// Set while this instance records in a multi-track Listen (as leader or follower). Only the
+    /// audio thread's `try_lock` meets the UI thread here, and the UI only writes it while idle.
+    window: Mutex<Option<Arc<Window>>>,
+    /// The name of the patch whose chain runs; `None` = none (no patch, passive): the output is
+    /// the input. Another instance's multi-track Listen reports it.
+    chain: Mutex<Option<String>>,
+    /// This instance leads a multi-track Listen: no silence is skipped.
+    listen_multi: AtomicBool,
+    /// The instances recording for this one's Listen. Kept here, not in the editor, so a
+    /// capture still completes when the window closes and reopens meanwhile.
+    pub followers: Mutex<Vec<Arc<Shared>>>,
+}
+
+/// What a follower recorded, for the leader to line up and analyse.
+pub struct FollowerTake {
+    pub track: Option<String>,
+    pub color: Option<[u8; 3]>,
+    /// The patch whose chain the instance runs (`None`: the output is the input).
+    pub chain: Option<String>,
+    pub input: Vec<Frame>,
+    pub output: Vec<Frame>,
+    pub start_pos: Option<i64>,
 }
 
 impl Shared {
@@ -207,17 +265,124 @@ impl Shared {
         self.sample_rate.load(Ordering::Relaxed)
     }
 
-    /// Arms a capture of `seconds` of signal (input + output of the chain).
-    pub fn start_listen(&self, seconds: f32) {
+    /// Arms a capture of `seconds` of signal (input + output of the chain). With a `window`,
+    /// this is a multi-track Listen's leader: nothing is skipped, and the followers record while
+    /// this one does. False: the instance is busy (recording for another one).
+    pub fn start_listen(&self, seconds: f32, window: Option<Arc<Window>>) -> bool {
         let mut cap = self.capture.lock().unwrap();
+        if self.listen_state.load(Ordering::Acquire) != LISTEN_IDLE {
+            return false;
+        }
         cap.len = 0;
+        cap.start_pos = None;
         cap.target = ((seconds * self.sample_rate()) as usize).min(cap.input.len());
+        self.listen_multi.store(window.is_some(), Ordering::Relaxed);
+        *self.window.lock().unwrap() = window;
         self.listen_progress.store(0, Ordering::Relaxed);
         self.listen_state.store(LISTEN_ARMED, Ordering::Release);
+        true
+    }
+
+    /// Joins another instance's multi-track Listen. False: busy with a Listen of its own (or
+    /// another one's), or not running.
+    pub fn follow(&self, window: Arc<Window>) -> bool {
+        let mut cap = self.capture.lock().unwrap();
+        if self.listen_state.load(Ordering::Acquire) != LISTEN_IDLE || !self.active.load(Ordering::Relaxed) || cap.input.is_empty() {
+            return false;
+        }
+        cap.len = 0;
+        cap.start_pos = None;
+        cap.target = cap.input.len();
+        *self.window.lock().unwrap() = Some(window);
+        self.listen_progress.store(0, Ordering::Relaxed);
+        self.listen_state.store(LISTEN_FOLLOWING, Ordering::Release);
+        true
+    }
+
+    /// Ends following and returns what was recorded (the leader's recording is over).
+    pub fn take_follow(&self) -> FollowerTake {
+        let cap = self.capture.lock().unwrap();
+        self.listen_state.store(LISTEN_IDLE, Ordering::Release);
+        *self.window.lock().unwrap() = None;
+        let (track, color) = (self.track_name(), self.track_color());
+        FollowerTake {
+            track,
+            color,
+            chain: self.chain(),
+            input: cap.input[..cap.len].to_vec(),
+            output: cap.output[..cap.len].to_vec(),
+            start_pos: cap.start_pos,
+        }
     }
 
     pub fn cancel_listen(&self) {
+        // Hold the capture lock: a follower claim (`follow`) can't land halfway through.
+        let _cap = self.capture.lock().unwrap();
         self.listen_state.store(LISTEN_IDLE, Ordering::Release);
+        *self.window.lock().unwrap() = None;
+        drop(_cap);
+        for f in std::mem::take(&mut *self.followers.lock().unwrap()) {
+            let _c = f.capture.lock().unwrap();
+            if f.listen_state.load(Ordering::Acquire) == LISTEN_FOLLOWING {
+                f.listen_state.store(LISTEN_IDLE, Ordering::Release);
+                *f.window.lock().unwrap() = None;
+            }
+        }
+    }
+
+    /// The patch whose chain runs, if any (no patch or passive mode: the output is the input).
+    pub fn chain(&self) -> Option<String> {
+        self.chain.lock().unwrap().clone()
+    }
+
+    fn set_chain(&self, patch: &Patch) {
+        *self.chain.lock().unwrap() = (!patch.chain.is_empty()).then(|| patch.name.clone());
+    }
+
+    /// The other running instances, for a multi-track Listen.
+    pub fn others(&self) -> Vec<Arc<Shared>> {
+        instances::others(self).into_iter().filter(|s| s.active.load(Ordering::Relaxed)).collect()
+    }
+
+    /// The track's name: the user's, else the host's (the last one it gave, also from an earlier
+    /// session). `None` = nobody named it.
+    pub fn track_name(&self) -> Option<String> {
+        self.refresh_track();
+        let t = self.track.read().unwrap();
+        [&t.name, &t.host_name].into_iter().map(|n| n.trim()).find(|n| !n.is_empty()).map(str::to_owned)
+    }
+
+    /// The host's colour for the track, if it gave one.
+    pub fn track_color(&self) -> Option<[u8; 3]> {
+        self.refresh_track();
+        self.track.read().unwrap().color
+    }
+
+    /// Takes what the host said into the saved label (it may say nothing for a while after a
+    /// project loads; the saved one stands in meanwhile).
+    fn refresh_track(&self) {
+        let info = self.editor_state.track_info();
+        let name = info.name().trim();
+        let color = info.color().map(|c| {
+            let (r, g, b, _) = c.rgba();
+            [r, g, b]
+        });
+        if name.is_empty() && color.is_none() {
+            return;
+        }
+        let stale = {
+            let t = self.track.read().unwrap();
+            (!name.is_empty() && t.host_name != name) || (color.is_some() && t.color != color)
+        };
+        if stale {
+            let mut t = self.track.write().unwrap();
+            if !name.is_empty() {
+                t.host_name = name.to_owned();
+            }
+            if color.is_some() {
+                t.color = color;
+            }
+        }
     }
 
     /// Ends a running capture early, keeping what was recorded.
@@ -233,17 +398,28 @@ impl Shared {
     /// Only from recording: a stop and the audio thread reaching the target can't finish the
     /// same capture twice.
     fn recording_done(&self) {
-        let _ = self.listen_state.compare_exchange(LISTEN_RECORDING, LISTEN_DONE, Ordering::AcqRel, Ordering::Relaxed);
+        if self.listen_state.compare_exchange(LISTEN_RECORDING, LISTEN_DONE, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+            && self.listen_multi.load(Ordering::Relaxed)
+        {
+            // The followers stop with us. Only the UI writes `window`, and only while idle.
+            if let Ok(w) = self.window.try_lock()
+                && let Some(w) = &*w
+            {
+                w.done.store(true, Ordering::Release);
+            }
+        }
     }
 
-    /// Takes the finished capture (input, output) and returns to idle.
-    pub fn take_capture(&self) -> Option<(Vec<Frame>, Vec<Frame>)> {
+    /// Takes the finished capture (input, output, transport position at its start) and returns
+    /// to idle.
+    pub fn take_capture(&self) -> Option<(Vec<Frame>, Vec<Frame>, Option<i64>)> {
         if self.listen_state.load(Ordering::Acquire) != LISTEN_DONE {
             return None;
         }
         let cap = self.capture.lock().unwrap();
-        let out = (cap.input[..cap.len].to_vec(), cap.output[..cap.len].to_vec());
+        let out = (cap.input[..cap.len].to_vec(), cap.output[..cap.len].to_vec(), cap.start_pos);
         self.listen_state.store(LISTEN_IDLE, Ordering::Release);
+        *self.window.lock().unwrap() = None;
         Some(out)
     }
 
@@ -252,38 +428,66 @@ impl Shared {
         let n = (MAX_CAPTURE_SECONDS * sample_rate) as usize;
         let mut cap = self.capture.lock().unwrap();
         if cap.input.len() != n {
-            *cap = CaptureBuf { input: vec![[0.0; 2]; n], output: vec![[0.0; 2]; n], len: 0, target: 0 };
+            *cap = CaptureBuf { input: vec![[0.0; 2]; n], output: vec![[0.0; 2]; n], len: 0, target: 0, start_pos: None };
         }
     }
 
-    /// Audio thread: records one sub-block if listening. Never blocks or allocates.
-    fn capture_block(&self, input: &[Frame], output: &[Frame]) {
+    /// Audio thread: records one sub-block if listening. `pos` = the transport position of its
+    /// first frame, while the host plays. Never blocks or allocates.
+    fn capture_block(&self, input: &[Frame], output: &[Frame], pos: Option<i64>) {
         let mut state = self.listen_state.load(Ordering::Acquire);
+        if state == LISTEN_FOLLOWING {
+            // Record while the leader's window is open.
+            let Ok(w) = self.window.try_lock() else { return };
+            let open = w.as_ref().is_some_and(|w| w.recording.load(Ordering::Acquire) && !w.done.load(Ordering::Acquire));
+            drop(w);
+            if open {
+                self.record(input, output, pos);
+            }
+            return;
+        }
         if state != LISTEN_ARMED && state != LISTEN_RECORDING {
             return;
         }
+        let multi = self.listen_multi.load(Ordering::Relaxed);
         let peak = input.iter().fold(0.0f32, |p, f| p.max(f[0].abs()).max(f[1].abs()));
         if state == LISTEN_ARMED && peak > ARM_THRESHOLD {
+            if multi {
+                // Open the window for the followers; if the UI holds it this instant, next block.
+                let Ok(w) = self.window.try_lock() else { return };
+                if let Some(w) = &*w {
+                    w.recording.store(true, Ordering::Release);
+                }
+            }
             state = LISTEN_RECORDING;
             self.listen_state.store(state, Ordering::Release);
         }
-        if state != LISTEN_RECORDING || peak < SIGNAL_THRESHOLD {
+        if state != LISTEN_RECORDING || (!multi && peak < SIGNAL_THRESHOLD) {
             return;
         }
-        let Ok(mut cap) = self.capture.try_lock() else { return };
+        if self.record(input, output, pos) {
+            self.recording_done();
+        }
+    }
+
+    /// Audio thread: appends a block to the capture. True: the target is reached.
+    fn record(&self, input: &[Frame], output: &[Frame], pos: Option<i64>) -> bool {
+        let Ok(mut cap) = self.capture.try_lock() else { return false };
         let start = cap.len;
+        if start == 0 {
+            cap.start_pos = pos;
+        }
         let k = input.len().min(cap.target.saturating_sub(start));
         cap.input[start..start + k].copy_from_slice(&input[..k]);
         cap.output[start..start + k].copy_from_slice(&output[..k]);
         cap.len += k;
         self.listen_progress.store(cap.len, Ordering::Relaxed);
-        if cap.len >= cap.target {
-            self.recording_done();
-        }
+        cap.len >= cap.target
     }
     /// Compiles the patch's chain and hands it to the audio thread. Non-audio threads only.
     /// `Patch::empty()` = no patch (passthrough).
     pub fn publish(&self, patch: &Patch, free: &[f32]) {
+        self.set_chain(patch);
         let mut graph = Box::new(Graph::build(patch, self.sample_rate.load(Ordering::Relaxed), free));
         graph.set_taps(self.taps.clone());
         let mut live = self.live.lock().unwrap();
@@ -402,6 +606,11 @@ pub struct FxParams {
     #[persist = "passive"]
     pub passive: RwLock<bool>,
 
+    /// The track's name and colour as the host gave them last, and the user's own name for it
+    /// (`TrackLabel`). Shared with `Shared::track`.
+    #[persist = "track"]
+    pub track: Arc<RwLock<TrackLabel>>,
+
     /// Generic host-automatable slots. Hosts don't handle parameter lists that
     /// change at runtime, so patches map their macros onto these. Their names
     /// follow the patch via the patched nih-plug (`with_dynamic_name`).
@@ -430,6 +639,7 @@ impl Default for FxParams {
             mod_settings: RwLock::new(HashMap::new()),
             mod_edits: RwLock::new(ModEdits::default()),
             passive: RwLock::new(false),
+            track: Arc::default(),
             macros: std::array::from_fn(|i| MacroParams {
                 value: FloatParam::new(format!("Macro {}", i + 1), 0.0, FloatRange::Linear {
                     min: 0.0,
@@ -520,15 +730,13 @@ impl Default for ScriptFx {
     fn default() -> Self {
         let (graph_tx, graph_rx) = rtrb::RingBuffer::new(GRAPH_QUEUE);
         let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(GRAPH_QUEUE);
-        Self {
-            params: Arc::new(FxParams::default()),
-            editor_state: IcedEditorState::from_size(
-                nice_plug::editor::dpi::LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1),
-                // The user's UI scale opens the window at that size; the shell changes it live.
-                user_settings::UserSettings::load().ui_scale,
-            ),
-            notifier: PollSubNotifier::new(),
-            shared: Arc::new(Shared {
+        let params = Arc::new(FxParams::default());
+        let editor_state = IcedEditorState::from_size(
+            nice_plug::editor::dpi::LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1),
+            // The user's UI scale opens the window at that size; the shell changes it live.
+            user_settings::UserSettings::load().ui_scale,
+        );
+        let shared = Arc::new(Shared {
                 tempo: AtomicF32::new(120.0),
                 meter_in: AtomicF32::new(0.0),
                 meter_out: AtomicF32::new(0.0),
@@ -541,10 +749,23 @@ impl Default for ScriptFx {
                 live: Mutex::new(None),
                 listen_state: std::sync::atomic::AtomicU8::new(LISTEN_IDLE),
                 listen_progress: std::sync::atomic::AtomicUsize::new(0),
-                capture: Mutex::new(CaptureBuf { input: Vec::new(), output: Vec::new(), len: 0, target: 0 }),
+                capture: Mutex::new(CaptureBuf { input: Vec::new(), output: Vec::new(), len: 0, target: 0, start_pos: None }),
                 assistant: Mutex::default(),
                 taps: dsp::Taps::new(),
-            }),
+                track: params.track.clone(),
+                editor_state: editor_state.clone(),
+                active: AtomicBool::new(false),
+                window: Mutex::new(None),
+                chain: Mutex::new(None),
+                listen_multi: AtomicBool::new(false),
+                followers: Mutex::new(Vec::new()),
+        });
+        instances::register(&shared);
+        Self {
+            params,
+            editor_state,
+            notifier: PollSubNotifier::new(),
+            shared,
             graph: None,
             graph_rx,
             garbage_tx,
@@ -605,6 +826,7 @@ impl Plugin for ScriptFx {
         );
         self.shared.sample_rate.store(sr, Ordering::Relaxed);
         self.shared.allocate_capture(sr);
+        self.shared.active.store(true, Ordering::Relaxed);
         if let Some(path) = std::env::var_os("SCRIPTFX_TEST_INPUT") {
             match hound::WavReader::open(&path) {
                 Ok(mut r) if r.spec().sample_format == hound::SampleFormat::Float => {
@@ -627,6 +849,7 @@ impl Plugin for ScriptFx {
             // No patch: passthrough, no latency, default slot names.
             self.graph = None;
             *self.shared.live.lock().unwrap() = None;
+            *self.shared.chain.lock().unwrap() = None;
             context.set_latency_samples(0);
             self.params.set_macro_names(&Patch::empty());
             context.rescan_param_info();
@@ -648,12 +871,17 @@ impl Plugin for ScriptFx {
                     mod_phase: graph.modulator_phases(),
                 });
                 self.graph = Some(graph);
+                self.shared.set_chain(&p);
                 self.params.set_macro_names(&p);
                 context.rescan_param_info();
             }
             Err(e) => nice_log!("patch '{name}' failed to load: {e}"),
         }
         true
+    }
+
+    fn deactivate(&mut self) {
+        self.shared.active.store(false, Ordering::Relaxed);
     }
 
     fn process(
@@ -688,6 +916,8 @@ impl Plugin for ScriptFx {
             self.shared.tempo.store(t, Ordering::Relaxed);
         }
         let beat = if transport.playing { transport.pos_beats() } else { None };
+        // Where the buffer starts on the timeline, for lining up a multi-track Listen's tracks.
+        let buffer_pos = if transport.playing { transport.pos_samples() } else { None };
         if let Some(g) = &mut self.graph {
             g.set_transport(tempo, beat);
         }
@@ -696,7 +926,7 @@ impl Plugin for ScriptFx {
         let mut peak_out = self.shared.meter_out.load(Ordering::Relaxed);
         let decay_per_block = |n: usize, d: f32| d.powi(n as i32);
 
-        for (_, mut block) in buffer.iter_blocks(SUB_BLOCK) {
+        for (offset, mut block) in buffer.iter_blocks(SUB_BLOCK) {
             let n = block.samples();
             let mut macros = [0.0; MACRO_SLOTS];
             for (m, p) in macros.iter_mut().zip(&self.params.macros) {
@@ -744,7 +974,7 @@ impl Plugin for ScriptFx {
                 }
             }
             finite &= frames[..n].iter().all(|f| f[0].is_finite() && f[1].is_finite());
-            self.shared.capture_block(&input[..n], &frames[..n]);
+            self.shared.capture_block(&input[..n], &frames[..n], buffer_pos.map(|p| p + offset as i64));
             for ch in 0..2 {
                 if let Some(s) = block.get_mut(ch) {
                     for (f, x) in frames.iter().zip(s.iter_mut()) {
@@ -803,16 +1033,70 @@ mod tests {
     fn stopping_a_listen_keeps_what_was_recorded() {
         let shared = ScriptFx::default().shared;
         shared.allocate_capture(48_000.0);
-        shared.start_listen(10.0);
+        assert!(shared.start_listen(10.0, None));
         shared.finish_listen();
         assert!(shared.take_capture().is_none(), "nothing recorded yet");
         let block = [[0.5; 2]; 64];
-        shared.capture_block(&block, &block);
-        shared.capture_block(&block, &block);
+        shared.capture_block(&block, &block, None);
+        shared.capture_block(&block, &block, None);
         shared.finish_listen();
         assert_eq!(shared.take_capture().unwrap().0.len(), 128);
-        shared.capture_block(&block, &block);
+        shared.capture_block(&block, &block, None);
         shared.finish_listen();
         assert!(shared.take_capture().is_none(), "finished only once");
+    }
+
+    fn running(sr: f32) -> Arc<Shared> {
+        let shared = ScriptFx::default().shared;
+        shared.allocate_capture(sr);
+        shared.active.store(true, Ordering::Relaxed);
+        shared
+    }
+
+    #[test]
+    fn a_multi_track_listen_records_every_track_in_one_window() {
+        let (leader, follower, busy) = (running(48_000.0), running(48_000.0), running(48_000.0));
+        let window = Arc::new(Window::default());
+        assert!(busy.start_listen(10.0, None), "busy with a Listen of its own");
+        assert!(!busy.follow(window.clone()), "a busy instance isn't taken over");
+        assert!(follower.follow(window.clone()));
+        assert!(leader.start_listen(64.0 * 3.0 / 48_000.0, Some(window.clone())));
+        *leader.followers.lock().unwrap() = vec![follower.clone()];
+
+        let (loud, quiet) = ([[0.5; 2]; 64], [[0.0; 2]; 64]);
+        // Before the leader hears anything, nobody records.
+        follower.capture_block(&loud, &loud, Some(0));
+        leader.capture_block(&quiet, &quiet, Some(0));
+        assert_eq!(follower.capture.lock().unwrap().len, 0, "the window isn't open yet");
+
+        // The leader's signal opens the window; silence is recorded too (tracks stay in step).
+        leader.capture_block(&loud, &loud, Some(64));
+        follower.capture_block(&quiet, &quiet, Some(64));
+        leader.capture_block(&quiet, &quiet, Some(128));
+        follower.capture_block(&loud, &loud, Some(128));
+        leader.capture_block(&loud, &loud, Some(192));
+        assert_eq!(leader.listen_state.load(Ordering::Relaxed), LISTEN_DONE, "3 blocks = the target");
+        assert!(window.done.load(Ordering::Relaxed), "the leader closed the window");
+        follower.capture_block(&loud, &loud, Some(192));
+
+        let (input, _, pos) = leader.take_capture().unwrap();
+        assert_eq!((input.len(), pos), (192, Some(64)));
+        let take = follower.take_follow();
+        assert_eq!((take.input.len(), take.start_pos), (128, Some(64)), "recorded while open, not after");
+        assert_eq!(follower.listen_state.load(Ordering::Relaxed), LISTEN_IDLE);
+        assert!(follower.follow(Arc::new(Window::default())), "free again");
+        follower.cancel_listen();
+    }
+
+    #[test]
+    fn cancelling_releases_the_followers() {
+        let (leader, follower) = (running(48_000.0), running(48_000.0));
+        let window = Arc::new(Window::default());
+        assert!(follower.follow(window.clone()));
+        assert!(leader.start_listen(10.0, Some(window)));
+        *leader.followers.lock().unwrap() = vec![follower.clone()];
+        leader.cancel_listen();
+        assert_eq!(follower.listen_state.load(Ordering::Relaxed), LISTEN_IDLE);
+        assert!(leader.followers.lock().unwrap().is_empty());
     }
 }

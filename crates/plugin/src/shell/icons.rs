@@ -35,6 +35,7 @@ pub const VIEW_MATRIX: &str = r#"<path d="M3 6h18M3 12h18M3 18h18M9 3v18"/>"#;
 /// Bypass (Lucide "power", ISC).
 pub const POWER: &str = r#"<path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>"#;
 pub const CLOSE: &str =r#"<path d="M6 6l12 12M18 6L6 18"/>"#;
+pub const CHECK: &str = r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#;
 pub const HEADPHONES: &str = r#"<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/>"#;
 
 /// `body` is one of the constants above; `stroke` the stroke width on the 24-unit grid.
