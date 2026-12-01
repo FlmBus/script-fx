@@ -1,4 +1,6 @@
 mod clipboard;
+// PATCH(scriptfx): a counter of frame callbacks for the app's diagnostics (PATCHES.md, patch 5).
+pub mod frame_signals;
 mod context;
 mod damage;
 pub mod dpi;

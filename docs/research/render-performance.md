@@ -132,7 +132,8 @@ gpu: available: … (one line per adapter we could have taken)
 upload is exactly what "pink squares on one platform" looks like.
 
 **Bisect switches**, so a tester without a build can take one suspect out at a time:
-`SCRIPTFX_DIAG_STILL`, `_NO_PATCH_LAYERS`, `_NO_ICONS`, `_NO_POSTFX`, `_NO_MSAA`, plus wgpu's own
+`SCRIPTFX_DIAG_STILL`, `_NO_PATCH_LAYERS`, `_NO_ICONS`, `_NO_POSTFX`, `_NO_MSAA`, `_GPU_SYNC` (waits
+for the GPU after each frame and logs `gpu wait`; Apple GPUs give no timestamps), plus wgpu's own
 `WGPU_BACKEND` / `ICED_PRESENT_MODE`. `SCRIPTFX_DIAG_EXIT_AFTER` makes the standalone end itself, so
 the shipped `render-check` script (`.github/package/<platform>/`) runs the whole matrix unattended,
 ~15 s per run, and logs each.

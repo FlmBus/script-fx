@@ -109,6 +109,7 @@ Without the plugin: `cargo run -p llm --example ask -- patches tape-glow "make i
 | `SCRIPTFX_DIAG_NO_ICONS=1` | draw no icon images |
 | `SCRIPTFX_DIAG_NO_POSTFX=1` | never set a post-process effect (the modal's blur) |
 | `SCRIPTFX_DIAG_NO_MSAA=1` | antialiasing off (iced defaults to MSAA ×4) |
+| `SCRIPTFX_DIAG_GPU_SYNC=1` | wait for the GPU after every frame and log it (`gpu wait`): GPU turnaround where timestamps are `n/a` (Apple) |
 | `SCRIPTFX_DIAG_SLOW_MS=200` | sleep that long in every frame: a stuttering machine, here (input then arrives in batches) |
 | `WGPU_BACKEND`, `WGPU_POWER_PREF`, `ICED_PRESENT_MODE` | wgpu's and iced's own overrides (`vulkan`/`dx12`/`metal`/`gl`, `high`/`low`, `immediate`/`vsync`/`mailbox`…) |
 | `SCRIPTFX_TEST_INPUT=file.wav` | float WAV at the host rate, looped as input |

@@ -42,6 +42,9 @@ static RENDER_RAW_NS: AtomicU64 = AtomicU64::new(0);
 static PRESENT_DONE_AT: AtomicU64 = AtomicU64::new(0);
 /// The last GPU timing read back, unsmoothed (the smoothed one is for the live readout).
 static GPU_RAW_NS: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Waiting for the GPU to finish the frame, when [`set_gpu_sync`] is on (`u64::MAX`: not measured).
+static GPU_WAIT_RAW_NS: AtomicU64 = AtomicU64::new(u64::MAX);
+static GPU_SYNC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // Counted per frame (reset when the frame is reported).
 static IMAGE_UPLOADS: AtomicU64 = AtomicU64::new(0);
@@ -134,6 +137,9 @@ pub struct Frame {
     pub swap_ms: f32,
     /// The GPU's own time, a few frames late; `None` without timestamp queries.
     pub gpu_ms: Option<f32>,
+    /// With [`set_gpu_sync`] on: how long the CPU waited, after submitting, for the GPU to finish
+    /// this frame (not part of `swap_ms`). `None` when off.
+    pub gpu_wait_ms: Option<f32>,
     /// Images uploaded into the texture atlas this frame, and their size.
     pub image_uploads: u32,
     pub image_bytes: u64,
@@ -146,6 +152,22 @@ pub struct Frame {
     pub postfx: bool,
     /// Uncaptured wgpu errors so far (not per frame).
     pub wgpu_errors: u64,
+}
+
+/// Wait for the GPU to finish every frame before presenting it, and report how long that took
+/// (`Frame::gpu_wait_ms`). A diagnostics switch: it serialises CPU and GPU, so frames get slower,
+/// but it measures the GPU's real turnaround where timestamp queries can't (Apple GPUs write no
+/// timestamps between encoders, so `gpu_ms` stays `None` there).
+pub fn set_gpu_sync(on: bool) {
+    GPU_SYNC.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn gpu_sync() -> bool {
+    GPU_SYNC.load(Ordering::Relaxed)
+}
+
+pub(crate) fn gpu_waited(ns: u64) {
+    GPU_WAIT_RAW_NS.store(ns, Ordering::Relaxed);
 }
 
 /// Reports every presented frame, on the thread that renders it. Set once, before the editor
@@ -256,7 +278,10 @@ pub(crate) fn end_present(begin: u64) {
 
 /// The image is with the window system: the frame is over, so report it (and go idle).
 pub(crate) fn swap_done() {
-    let swap_ns = now_ns().saturating_sub(PRESENT_DONE_AT.load(Ordering::Relaxed));
+    let gpu_wait = GPU_WAIT_RAW_NS.swap(u64::MAX, Ordering::Relaxed);
+    let swap_ns = now_ns()
+        .saturating_sub(PRESENT_DONE_AT.load(Ordering::Relaxed))
+        .saturating_sub(if gpu_wait == u64::MAX { 0 } else { gpu_wait });
     let _ = phase::enter(phase::IDLE);
 
     let Some(hook) = HOOK.get() else { return };
@@ -270,6 +295,7 @@ pub(crate) fn swap_done() {
         render_ms: ms(RENDER_RAW_NS.load(Ordering::Relaxed)),
         swap_ms: ms(swap_ns),
         gpu_ms: (gpu != u64::MAX).then(|| ms(gpu)),
+        gpu_wait_ms: (gpu_wait != u64::MAX).then(|| ms(gpu_wait)),
         image_uploads: IMAGE_UPLOADS.swap(0, Ordering::Relaxed) as u32,
         image_bytes: IMAGE_BYTES.swap(0, Ordering::Relaxed),
         atlas_grows: ATLAS_GROWS.swap(0, Ordering::Relaxed) as u32,

@@ -26,6 +26,11 @@ marked `PATCH(scriptfx)`.
   (`DeviceType::Cpu`), surface format, alpha and present mode, antialiasing, timestamp support,
   limits, and the other adapters that were available — one greppable block, built where the
   compositor picks them. iced logs these facts too, but scattered and only at info level.
+- **`frame_stats::set_gpu_sync`** (2026-12-01, diagnostics switch `SCRIPTFX_DIAG_GPU_SYNC`):
+  `window::compositor::present` waits for the GPU to finish each frame before presenting it
+  (`device.poll(Wait)` on the frame's submission, 5 s timeout) and reports the wait as
+  `Frame::gpu_wait_ms` (taken out of `swap_ms`). Apple GPUs write no timestamps between encoders,
+  so `gpu_ms` stays `None` on macOS; this is how we see the GPU's turnaround there.
 - **Uncaptured wgpu errors** (`device.on_uncaptured_error`): logged at error level and counted,
   instead of surfacing as a panic somewhere later. A failing texture upload is exactly the kind of
   thing that shows up as garbage on screen on one platform only.

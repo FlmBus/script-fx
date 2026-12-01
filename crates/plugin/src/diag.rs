@@ -117,6 +117,10 @@ pub struct Switches {
     /// `SCRIPTFX_DIAG_NO_MSAA`: antialiasing off (iced defaults to MSAA ×4, and the shell is
     /// almost entirely canvases).
     pub no_msaa: bool,
+    /// `SCRIPTFX_DIAG_GPU_SYNC`: after every frame, wait for the GPU to finish it and log how long
+    /// that took (`gpu wait`). Slows frames down on purpose; shows whether the GPU is backed up
+    /// where timestamp queries can't (Apple GPUs: `gpu n/a`).
+    pub gpu_sync: bool,
     /// `SCRIPTFX_DIAG_STILL`: freeze animation (the patch surface gets a constant time, so its
     /// layers stop changing and stop being re-rasterised and re-uploaded).
     pub still: bool,
@@ -158,6 +162,7 @@ pub fn switches() -> &'static Switches {
             no_icons: flag("SCRIPTFX_DIAG_NO_ICONS"),
             no_postfx: flag("SCRIPTFX_DIAG_NO_POSTFX"),
             no_msaa: flag("SCRIPTFX_DIAG_NO_MSAA"),
+            gpu_sync: flag("SCRIPTFX_DIAG_GPU_SYNC"),
             still: flag("SCRIPTFX_DIAG_STILL"),
             frames: match std::env::var("SCRIPTFX_DIAG_FRAMES").unwrap_or_default().as_str() {
                 "all" => FrameLog::All,
@@ -189,6 +194,7 @@ fn switch_line() -> String {
         ("no-icons", s.no_icons),
         ("no-postfx", s.no_postfx),
         ("no-msaa", s.no_msaa),
+        ("gpu-sync", s.gpu_sync),
         ("still", s.still),
     ] {
         if set {
@@ -247,6 +253,7 @@ struct Samples {
     render: Vec<f32>,
     swap: Vec<f32>,
     gpu: Vec<f32>,
+    gpu_wait: Vec<f32>,
     surface: Vec<f32>,
     images: u64,
     image_bytes: u64,
@@ -277,6 +284,8 @@ struct State {
     stalled: Option<Stall>,
     /// Frames presented when the window started (for "N frames in 5 s").
     window_start_index: u64,
+    /// The platform's frame callbacks when the window started (`baseview::frame_signals`).
+    window_start_signals: u64,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
@@ -288,6 +297,7 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         last_frame_at: None,
         stalled: None,
         window_start_index: 0,
+        window_start_signals: baseview::frame_signals::count(),
     })
 });
 
@@ -408,6 +418,7 @@ pub fn install() {
     }
     LazyLock::force(&STATE);
     frame_stats::on_frame(on_frame);
+    frame_stats::set_gpu_sync(switches().gpu_sync);
     watchdog();
 }
 
@@ -470,6 +481,9 @@ fn on_frame(f: Frame) {
     if let Some(g) = f.gpu_ms {
         sa.gpu.push(g);
     }
+    if let Some(g) = f.gpu_wait_ms {
+        sa.gpu_wait.push(g);
+    }
     sa.surface.push(ours.surface_us / 1000.0);
     sa.images += u64::from(f.image_uploads);
     sa.image_bytes += f.image_bytes;
@@ -491,7 +505,7 @@ fn frame_line(f: &Frame, ours: &Ours) -> String {
     let gpu = f.gpu_ms.map_or("n/a".to_string(), |g| format!("{g:.2} ms"));
     // The five steps plus "idle" (waiting for the next frame's trigger) add up to the frame
     // time, so a line says which step a slow frame spent it in.
-    let busy = f.ui_ms + f.acquire_ms + f.render_ms + f.swap_ms;
+    let busy = f.ui_ms + f.acquire_ms + f.render_ms + f.swap_ms + f.gpu_wait_ms.unwrap_or(0.0);
     let idle = (f.interval_ms - busy).max(0.0);
     let mut s = format!(
         "#{} · {:.1} ms ({:.1} fps) · view+iced {:.1} · acquire {:.1} · encode {:.1} \
@@ -505,6 +519,9 @@ fn frame_line(f: &Frame, ours: &Ours) -> String {
         f.swap_ms,
         idle,
     );
+    if let Some(w) = f.gpu_wait_ms {
+        s += &format!(" · gpu wait {w:.1}");
+    }
     if f.image_uploads > 0 || f.atlas_grows > 0 {
         s += &format!(
             " · images {}/{:.2} MiB",
@@ -574,6 +591,22 @@ fn summary(st: &mut State, index: u64) -> String {
     if !sa.gpu.is_empty() {
         line += &format!(" · gpu p50 {:.2} p95 {:.2}", p(&mut sa.gpu, 0.5), p(&mut sa.gpu, 0.95));
     }
+    if !sa.gpu_wait.is_empty() {
+        line += &format!(
+            " · gpu wait p50 {:.1} p95 {:.1} max {:.1}",
+            p(&mut sa.gpu_wait, 0.5),
+            p(&mut sa.gpu_wait, 0.95),
+            p(&mut sa.gpu_wait, 1.0)
+        );
+    }
+    // How often the platform asked the window to draw (macOS: the display link; 0 elsewhere).
+    // Far fewer than the display's refresh rate means the refresh signal isn't reaching us.
+    let signals = baseview::frame_signals::count();
+    if signals > 0 {
+        let n = signals.saturating_sub(st.window_start_signals);
+        line += &format!(" · refresh signals {:.0}/s", n as f32 / secs.max(0.001));
+    }
+    st.window_start_signals = signals;
     line += &format!(
         " · surface p50 {:.2} ms · images {:.1}/frame, {:.1} MiB/s · atlas grows {} · icon rasters {} \
          · events {} · wgpu errors {}",

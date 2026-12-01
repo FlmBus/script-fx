@@ -3,7 +3,7 @@ use crate::wrappers::appkit::View;
 use block2::RcBlock;
 use objc2::__framework_prelude::Retained;
 use objc2::rc::Weak;
-use objc2_foundation::NSTimer;
+use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::time::Duration;
@@ -66,5 +66,11 @@ fn create_timer(view: Weak<View<BaseviewView>>, duration: Duration) -> Retained<
     });
 
     // SAFETY: block does not need to be sendable
-    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(interval, true, &block) }
+    let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(interval, true, &block) };
+    // PATCH(scriptfx): `scheduledTimer…` only runs the timer in the run loop's default mode, so it
+    // stops while the host's run loop is in another one (a mouse-tracking loop, a menu, a modal).
+    // The common modes include those (and the default one). See PATCHES.md, patch 5.
+    // SAFETY: called on the main thread, the timer was just made and the mode is a constant.
+    unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+    timer
 }

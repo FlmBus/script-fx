@@ -21,6 +21,9 @@ nice-plug-iced = { version = "0.5.0", features = ["markdown", "svg", "canvas", "
 # Vendored + patched (frame timing for the dev readout and later the GPU budget),
 # see vendor/iced_wgpu/PATCHES.md.
 iced_wgpu = "0.14"
+# Vendored + patched (frame pacing; the diagnostics read `baseview::frame_signals`),
+# see vendor/baseview/PATCHES.md. The version iced_baseview uses.
+baseview = "0.4.2"
 # Text measuring at view time (the chain view sizes its nodes and cards), same version iced uses.
 iced_graphics = "0.14"
 patch = { path = "../patch" }
